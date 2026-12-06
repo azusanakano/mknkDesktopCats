@@ -3,7 +3,6 @@
 #include "reference_walk.h"
 #include "pet_behavior.h"
 #include "gesture_animation.h"
-#include "onyankopon_walk.h"
 #include "run_animation.h"
 
 #define W(x) ((const WCHAR*)L##x)
@@ -80,7 +79,6 @@ static WCHAR g_settingsPath[640];
 static Pet g_pets[PET_COUNT];
 static BYTE* g_spriteMemory;
 static BYTE* g_frames[PET_COUNT][FRAME_COUNT];
-static BYTE* g_onyankoponExtra[ONYANKOPON_EXTRA_POSES];
 static BYTE* g_runFrames[PET_COUNT][RUN_POSES];
 static int g_fullscreenHidden;
 static int g_tick;
@@ -218,8 +216,7 @@ static void save_settings(void) {
 static int decode_sprites(const BYTE* blob, SIZE_T blobSize) {
   const DWORD expectedPixels = SOURCE_W * SOURCE_H;
   const int baseFrames = PET_COUNT * FRAME_COUNT;
-  const int firstRun = baseFrames + ONYANKOPON_EXTRA_POSES;
-  const int totalFrames = firstRun + PET_COUNT * RUN_POSES;
+  const int totalFrames = baseFrames + PET_COUNT * RUN_POSES;
   const SIZE_T headerSize = 28u + (SIZE_T)totalFrames * 8u;
   if (blobSize < headerSize || blob[0] != 'M' || blob[1] != 'K' || blob[2] != 'C' || blob[3] != 'T') return 0;
   if (read_u32(blob + 4) != 2u || read_u32(blob + 8) != SOURCE_W || read_u32(blob + 12) != SOURCE_H) return 0;
@@ -252,9 +249,8 @@ static int decode_sprites(const BYTE* blob, SIZE_T blobSize) {
     }
     if (pixel != expectedPixels || source != end) return 0;
     if (index < baseFrames) g_frames[index / FRAME_COUNT][index % FRAME_COUNT] = dest;
-    else if (index < firstRun) g_onyankoponExtra[index - baseFrames] = dest;
     else {
-      int run = index - firstRun;
+      int run = index - baseFrames;
       g_runFrames[run / RUN_POSES][run % RUN_POSES] = dest;
     }
   }
@@ -285,20 +281,16 @@ static void scale_sprite(BYTE* dest, const BYTE* source, int size, int direction
   }
 }
 
-static int frame_count_for_pet(int petId) {
-  return FRAME_COUNT + (petId == 1 ? ONYANKOPON_EXTRA_POSES : 0) + RUN_POSES;
-}
+#define CACHED_FRAMES_PER_CAT (FRAME_COUNT + RUN_POSES)
 
 static const BYTE* frame_pixels(int petId, int frame) {
   if (frame < FRAME_COUNT) return g_frames[petId][frame];
-  int firstRun = frame_count_for_pet(petId) - RUN_POSES;
-  if (frame < firstRun) return g_onyankoponExtra[frame - FRAME_COUNT];
-  return g_runFrames[petId][frame - firstRun];
+  return g_runFrames[petId][frame - FRAME_COUNT];
 }
 
 static void create_frame_cache(Pet* pet, int size) {
   SIZE_T frameBytes = (SIZE_T)size * size * 4u;
-  int count = frame_count_for_pet(pet->id);
+  int count = CACHED_FRAMES_PER_CAT;
   if (pet->frameCache) CALL(HeapFree)(g_heap, 0, pet->frameCache);
   pet->frameCache = (BYTE*)CALL(HeapAlloc)(g_heap, 0, frameBytes * count * 2u);
   if (!pet->frameCache) return; /* Fall back to scaling the changed frame only. */
@@ -405,10 +397,7 @@ static void render_pet(Pet* pet) {
   }
   frame = int_clamp(pet->frame, 0, FRAME_COUNT - 1);
   if (uses_run_gait(pet->behavior.state, g_settings.speedIndex)) {
-    frame = frame_count_for_pet(pet->id) - RUN_POSES + run_pose(&pet->reference);
-  } else if (pet->id == 1 && frame < FRAME_SIT) {
-    int subpose = onyankopon_subpose(&pet->reference);
-    if (subpose) frame = FRAME_COUNT + frame * (ONYANKOPON_WALK_POSES_PER_FRAME - 1u) + subpose - 1;
+    frame = FRAME_COUNT + run_pose(&pet->reference);
   }
   destination.x = pet->x;
   destination.y = pet->y;
@@ -433,7 +422,7 @@ static void render_pet(Pet* pet) {
                    pet->direction, pet->id, pose);
   } else if (pet->frameCache) {
     SIZE_T frameBytes = (SIZE_T)size * size * 4u;
-    int index = frame + (pet->direction < 0 ? frame_count_for_pet(pet->id) : 0);
+    int index = frame + (pet->direction < 0 ? CACHED_FRAMES_PER_CAT : 0);
     mem_copy(pet->pixels, pet->frameCache + index * frameBytes, frameBytes);
   } else {
     scale_sprite(pet->pixels, frame_pixels(pet->id, frame), size, pet->direction);

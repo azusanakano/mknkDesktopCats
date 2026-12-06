@@ -15,7 +15,7 @@
 <option value="tilt">首をかしげる</option><option value="bow">しょんぼりする</option>
 <option value="look">あたりを見回す</option><option value="review">手元を確かめる</option>
 <option value="type">パソコンを打つ</option><option value="jump">ジャンプする</option>
-<option value="walk">歩く</option><option value="run" selected>走る</option>
+<option value="walk" selected>歩く</option><option value="run">走る</option>
 <option value="sleep">眠る</option><option value="stretch">伸びをする</option>
 <option value="alert">こちらを見る</option></select></label></div>
 <div class="panels">
@@ -32,19 +32,16 @@
 </main><script>
 'use strict';
 const data=__IMAGE_DATA__,config=__VIEWER_CONFIG__,el=id=>document.getElementById(id),buttons=[];
-let slot=0,action='run',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=50;
+let slot=0,action='walk',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=50;
 const loadImage=src=>{const image=new Image();image.src=src;return image;};
 const pets=data.map(p=>({
   ...p,sheet:loadImage(p.sheet),original:loadImage(p.original),run:loadImage(p.run),
   gestures:{...p.gestures,image:loadImage(p.gestures.image)},
   rest:Object.fromEntries(config.restActions.map(name=>[name,loadImage(p.rest[name])])),
-  cycle:p.cycle?{...p.cycle,image:loadImage(p.cycle.image)}:null,
 }));
-const posesPerFrame=Math.max(...pets.map(p=>p.cycle?.posesPerFrame??1));
 const isWalking=()=>action==='walk'||action==='run';
 const isRunning=()=>action==='run'||(action==='walk'&&el('speed').value==='fast');
 const frameCount=()=>isRunning()?config.runFrames:isWalking()?config.frames:action==='jump'?config.jumpTicks+1:pets[0].gestures.actions[action]?.length??1;
-const currentPose=()=>isWalking()&&!isRunning()?slot*posesPerFrame+Math.floor(phase*posesPerFrame/frameInterval):slot;
 function stop(){playing=false;el('play').textContent='再生';el('play').setAttribute('aria-pressed','false');if(raf)cancelAnimationFrame(raf);raf=0;}
 function draw(canvas,pet,sourceSlot,original=false){
  const ctx=canvas.getContext('2d'),n=config.cellSize;
@@ -56,9 +53,8 @@ function draw(canvas,pet,sourceSlot,original=false){
    image=pet.run;
    crop={x:sourceSlot%config.runColumns*n,y:Math.floor(sourceSlot/config.runColumns)*n,width:n,height:n};
  }else if(isWalking()){
-   const index=pet.cycle?currentPose():sourceSlot,columns=pet.cycle?.columns??pet.columns;
-   image=pet.cycle?.image??pet.sheet;
-   crop={x:index%columns*n,y:Math.floor(index/columns)*n,width:n,height:n};
+   image=pet.sheet;
+   crop={x:sourceSlot%pet.columns*n,y:Math.floor(sourceSlot/pet.columns)*n,width:n,height:n};
  }else if(pet.gestures.actions[action]){
    const {actions,side,columns}=pet.gestures,index=actions[action][sourceSlot];
    image=pet.gestures.image;
@@ -78,7 +74,7 @@ function draw(canvas,pet,sourceSlot,original=false){
 }
 function paint(){
  if(!ready)return;
- shownPose=currentPose();
+ shownPose=slot;
  const label=el('action').selectedOptions[0].textContent;
  for(const pet of pets){
    draw(el(pet.name),pet,slot);
@@ -93,14 +89,15 @@ function paint(){
 }
 function tick(t){
  if(!playing)return;
- phase+=Math.min(Math.max(t-last,0),250);last=t;
+ phase+=Math.min(Math.max(t-last,0),isRunning()?frameInterval:250);last=t;
+ if(isWalking()&&phase>=2*frameInterval)phase=frameInterval;
  if(phase>=frameInterval){
   const advances=Math.floor(phase/frameInterval), count=frameCount();
   phase%=frameInterval;
   if(!el('loop').checked&&slot+advances>=count){slot=count-1;phase=0;stop();paint();return;}
   slot=(slot+advances)%count;
  }
- if(currentPose()!==shownPose)paint();
+ if(slot!==shownPose)paint();
  if(playing)raf=requestAnimationFrame(tick);
 }
 function play(){if(!ready||playing||frameCount()===1)return;if(!el('loop').checked&&slot===frameCount()-1){slot=0;phase=0;paint();}playing=true;last=performance.now();el('play').textContent='一時停止';el('play').setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);}
@@ -157,7 +154,7 @@ el('speed').onchange=()=>{
 el('bg').onchange=()=>document.querySelectorAll('.stage').forEach(stage=>{stage.classList.toggle('checker',el('bg').value==='checker');stage.style.backgroundColor=el('bg').value==='checker'?'#ffffff':el('bg').value;});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
 document.addEventListener('keydown',event=>{if(!ready||frameCount()===1||/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement.tagName))return;if(event.code==='Space'){event.preventDefault();playing?stop():play();}else if(event.code==='ArrowRight'){event.preventDefault();choose(slot+1);}else if(event.code==='ArrowLeft'){event.preventDefault();choose(slot-1);}});
-Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.run,p.gestures.image,...(p.cycle?[p.cycle.image]:[]),...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
+Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.run,p.gestures.image,...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
  for(const pet of pets){
    if(pet.run.naturalWidth!==config.cellSize*config.runColumns||pet.run.naturalHeight!==config.cellSize*Math.ceil(config.runFrames/config.runColumns))throw new Error('Run atlas dimensions do not match');
  }

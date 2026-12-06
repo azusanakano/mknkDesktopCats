@@ -6,6 +6,7 @@
 #define REFERENCE_FRAME_UNITS 300u
 #define REFERENCE_FRAME_COUNT 8u
 #define REFERENCE_STRIDE 48u
+#define ONYANKOPON_STRIDE 112u
 
 typedef struct ReferenceWalk {
   unsigned int phaseUnits;

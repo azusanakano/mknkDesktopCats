@@ -94,7 +94,8 @@ def main() -> None:
     segment_frames = round(FPS * SEGMENT_SECONDS)
     frame_count = segment_frames * len(SEQUENCE)
     walk_header = (source_root / 'src' / 'reference_walk.h').read_text()
-    yuri_stride = int(re.search(r'#define REFERENCE_STRIDE (\d+)u', walk_header)[1]) * DISPLAY_SIZE / 256
+    walk_strides = {name: int(re.search(rf'#define {constant} (\d+)u', walk_header)[1])
+                    for name, constant in [('yuri', 'REFERENCE_STRIDE'), ('onyankopon', 'ONYANKOPON_STRIDE')]}
     if sprite_count != 8 or asset['framesPerCat'] != sprite_count + len(REST_ACTIONS):
         raise ValueError('Expected eight walking frames and six restored poses')
     cats = {}
@@ -105,13 +106,8 @@ def main() -> None:
         rest_report = rest_reports[name]
         if rest_report['cellSize'] != cell_size:
             raise ValueError(f'Inconsistent restored-pose metadata for {name}')
-        if name == 'onyankopon':
-            walk = load_cells(artwork / 'onyankopon_walk_cycle.png', cell_size,
-                              asset['onyankoponCycleColumns'], asset['onyankoponWalkingPoses'])
-            travel = report['walkCorrection']['stride'] * DISPLAY_SIZE / cell_size
-        else:
-            walk = load_cells(artwork / 'yuri_walk8.png', cell_size, report['columns'], sprite_count)
-            travel = yuri_stride
+        walk = load_cells(artwork / f'{name}_walk8.png', cell_size, report['columns'], sprite_count)
+        travel = walk_strides[name] * DISPLAY_SIZE / 256
         run = load_cells(artwork / f'{name}_run_cycle.png', cell_size,
                          asset['runCycleColumns'], asset['runPosesPerCat'])
         rest = {}

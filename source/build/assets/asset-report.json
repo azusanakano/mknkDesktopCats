@@ -1,13 +1,11 @@
 {
-  "version": "1.11.3",
+  "version": "1.11.5",
   "width": 425,
   "height": 425,
   "cats": 2,
   "framesPerCat": 14,
   "walkingFramesPerCat": 8,
   "restingFramesPerCat": 6,
-  "onyankoponWalkingPoses": 24,
-  "onyankoponCycleColumns": 6,
   "runPosesPerCat": 16,
   "runCycleColumns": 4,
   "runStride": 144,
@@ -19,15 +17,15 @@
     "jump",
     "alert"
   ],
-  "frameOrder": "F01..F08, sit, sleep, stretch, paw, jump, alert; then Onyankopon walk in-betweens, Yuri run, Onyankopon run",
+  "frameOrder": "F01..F08, sit, sleep, stretch, paw, jump, alert for each cat; then Yuri run, Onyankopon run",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "encodedBytes": 14500793,
-  "uncompressedBytes": 54910000,
+  "encodedBytes": 11134279,
+  "uncompressedBytes": 43350000,
   "originalSourceBytesPreserved": true,
   "sourceRgbPreserved": false,
   "wholeFrameUniformResampling": true,

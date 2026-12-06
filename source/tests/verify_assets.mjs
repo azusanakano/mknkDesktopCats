@@ -8,12 +8,7 @@ const sharp=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
 const assert=(v,m)=>{if(!v)throw new Error(m);};
 const assets=path.dirname(process.argv[2]);
 const blob=fs.readFileSync(process.argv[2]),n=425,framesPerCat=14,hashes=new Set();
-const baseCount=2*framesPerCat,walkExtras=16,runPoses=16,extras=walkExtras+2*runPoses,count=baseCount+extras;
-const firstRun=baseCount+walkExtras,runColumns=4;
-const cycleColumns=6,posesPerFrame=3;
-const cycle=sharp(path.join(assets,'onyankopon_walk_cycle.png'));
-const cycleInfo=await cycle.metadata();
-assert(cycleInfo.width===n*cycleColumns&&cycleInfo.height===4*n&&cycleInfo.channels===4,'bad cycle atlas geometry');
+const firstRun=2*framesPerCat,runPoses=16,runColumns=4,count=firstRun+2*runPoses;
 // Independent digests of the original sheets and their sixteen complete
 // drawings, cropped, uniformly scaled and converted to the EXE's BGRA order.
 const runArt = [
@@ -34,10 +29,12 @@ for (const sheet of runSheets) {
 }
 const restNames=['sit','sleep','stretch','paw','jump','alert'];
 assert(blob.subarray(0,4).toString()==='MKCT','bad magic');
-assert([2,n,n,2,framesPerCat,extras].every((v,i)=>blob.readUInt32LE(4+i*4)===v),'bad asset header');
-const legacyPayload=blob.subarray(blob.readUInt32LE(28),blob.readUInt32LE(28+firstRun*8));
-assert(crypto.createHash('sha256').update(legacyPayload).digest('hex')===
-  '8e03914c1348abd854b9a501516108cdde780b142a68c33fa6b11bd37dc42bd9','v1.10.0 poses 0–43 changed');
+assert([2,n,n,2,framesPerCat,2*runPoses].every((v,i)=>blob.readUInt32LE(4+i*4)===v),'bad asset header');
+// Yuri's full-body walk and all twelve resting poses are byte-identical to v1.11.3.
+const preserved=crypto.createHash('sha256');
+for (const [start,end] of [[0,14],[22,28]])
+  preserved.update(blob.subarray(blob.readUInt32LE(28+start*8),blob.readUInt32LE(28+end*8)));
+assert(preserved.digest('hex')==='0379c2fcdbd4e856073700282f46b5bb1da72befc905fa6d739bfd09a279b0db','Yuri walk or resting poses changed');
 // Measure the displayed silhouettes after decoding the same pixels as the EXE.
 // Alpha >= 128 ignores faint fur around the paws. The lower third contains
 // the legs in both portraits, so its width distinguishes gathering from reach.
@@ -54,12 +51,7 @@ let next=28+count*8,checked=0,minCoverage=1,maxCoverage=0;
 for(let index=0;index<count;index++){
   const start=blob.readUInt32LE(28+index*8),end=start+blob.readUInt32LE(32+index*8);
   assert(start===next&&end>start&&end<=blob.length,'bad frame range');next=end;
-  const cat=index<framesPerCat?'yuri':'onyankopon',slot=index%framesPerCat;
-  const extra=index-baseCount;
-  const pose=extra>=0?extra+1+Math.floor(extra/(posesPerFrame-1)):slot*posesPerFrame;
-  const pngPath=slot<8?path.join('walk',`${cat}_walk_${String(slot+1).padStart(2,'0')}.png`)
-    :path.join('rest',`${cat}_${restNames[slot-8]}.png`);
-  const fromCycle=()=>cycle.clone().extract({left:pose%cycleColumns*n,top:Math.floor(pose/cycleColumns)*n,width:n,height:n});
+  const slot=index%framesPerCat;
   let image;
   if (index>=firstRun) {
     const run=index-firstRun, slot=run%runPoses;
@@ -67,11 +59,12 @@ for(let index=0;index<count;index++){
       left:slot%runColumns*n,top:Math.floor(slot/runColumns)*n,width:n,height:n
     });
   } else {
-    image=extra>=0?fromCycle():sharp(path.join(assets,pngPath));
+    const cat=index<framesPerCat?'yuri':'onyankopon';
+    const pngPath=slot<8?path.join('walk',`${cat}_walk_${String(slot+1).padStart(2,'0')}.png`)
+      :path.join('rest',`${cat}_${restNames[slot-8]}.png`);
+    image=sharp(path.join(assets,pngPath));
   }
   const {data:rgba,info}=await image.raw().toBuffer({resolveWithObject:true});
-  if(extra<0&&cat==='onyankopon'&&slot<8)
-    assert(rgba.equals(await fromCycle().raw().toBuffer()),'named Onyankopon pose differs from the cycle');
   assert(info.width===n&&info.height===n&&info.channels===4,'bad PNG format');
   assert(rgba.length===n*n*4,'bad PNG dimensions');
   const raw=Buffer.alloc(n*n*4);let at=start,pixel=0,visible=0;
@@ -88,7 +81,7 @@ for(let index=0;index<count;index++){
     if(a)visible++;checked++;
     if(p<n||p>=n*(n-1)||p%n===0||p%n===n-1)assert(a===0,'clipped foreground');
   }
-  const c=visible/(n*n);assert(c>(extra>=0||slot<8?0.15:0.03)&&c<0.60,'bad mask coverage');
+  const c=visible/(n*n);assert(c>(index>=firstRun||slot<8?0.15:0.03)&&c<0.60,'bad mask coverage');
   minCoverage=Math.min(minCoverage,c);maxCoverage=Math.max(maxCoverage,c);
   hashes.add(crypto.createHash('sha256').update(raw).digest('hex'));
 }
@@ -105,4 +98,4 @@ for(const poses of gallops) {
   const spans=poses.map(p=>p.footSpan);
   assert(Math.max(...spans)-Math.min(...spans)>=75,'running legs do not gather and extend');
 }
-console.log(JSON.stringify({result:'PASS',width:n,height:n,cats:2,baseFramesPerCat:framesPerCat,onyankoponExtraWalkPoses:walkExtras,runPosesPerCat:runPoses,restFramesPerCat:6,uniqueFrames:hashes.size,encodedBytes:blob.length,premultipliedPixelsChecked:checked,minCoverage,maxCoverage},null,2));
+console.log(JSON.stringify({result:'PASS',width:n,height:n,cats:2,baseFramesPerCat:framesPerCat,walkDrawingsPerCat:8,runPosesPerCat:runPoses,restFramesPerCat:6,uniqueFrames:hashes.size,encodedBytes:blob.length,premultipliedPixelsChecked:checked,minCoverage,maxCoverage},null,2));

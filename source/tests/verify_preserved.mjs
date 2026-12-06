@@ -10,6 +10,7 @@ const base192=JSON.parse(fs.readFileSync(path.join(project,'tests/base-v1.9.2.js
 const existingSource=file=>{
   const text=fs.readFileSync(path.join(project,file),'utf8').replaceAll('\r\n','\n');
   if(file==='src/reference_walk.h') return text.replace(', unsigned int stride)', ')')
+    .replace('#define ONYANKOPON_STRIDE 112u\n', '')
     .replace('+= stride * size', '+= REFERENCE_STRIDE * size');
   if(file==='tests/reference_test.c') return text.replaceAll(', REFERENCE_STRIDE)', ')');
   return text;
@@ -38,12 +39,11 @@ const unaffectedMain=existingSource('src/main.c')
   .replace('    pet->hwnd = hwnd;\n    return CALL(DefWindowProcW)(hwnd, msg, wParam, lParam);',
     '    pet->hwnd = hwnd;\n    return TRUE;')
   .replace(/static int decode_sprites\([\s\S]*?(?=static void free_sprites\(void\))/, '')
-  .replace(/static int frame_count_for_pet\([\s\S]*?(?=static int create_pet_surface\()/, '')
+  .replace(/#define CACHED_FRAMES_PER_CAT [\s\S]*?(?=static int create_pet_surface\()/, '')
   .replace(/static void render_pet\(Pet\* pet\) \{[\s\S]*?(?=static void get_work_area\()/, '')
-  .replace('static BYTE* g_onyankoponExtra[ONYANKOPON_EXTRA_POSES];\n','')
   .replace('  unsigned int stride = pet->id == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;\n', '')
   .replace('reference_step_pixels(&pet->reference, (unsigned int)size, stride)', 'reference_step_pixels(&pet->reference, (unsigned int)size)');
-assert(hash(unaffectedMain)==='53df710a5ab2ee91a997e61f2bf245112f133b34099f758e9c9c85e01f9a14a1',
+assert(hash(unaffectedMain)==='c839c98030897f4ce8ed54705757ed18c4ca1c0fd0c1394fd2b706533b134159',
   'main.c changed outside the approved rendering, timer, menu, stride, review or app icon setup');
 const behavior=existingSource('src/pet_behavior.h');
 const stableFunctions=['pet_behavior_random','pet_behavior_init','pet_behavior_moves','pet_behavior_jump_offset'];

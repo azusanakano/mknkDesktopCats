@@ -23,11 +23,11 @@ const blob=fs.readFileSync(path.join(project,'build/assets/sprites.rle'));
 const exe=fs.readFileSync(path.join(project,'dist/mknkDesktopCats.exe'));
 assert(exe.indexOf(blob)>=0,'EXE does not contain the complete current asset bundle');
 assert(blob.subarray(0,4).toString()==='MKCT','Wrong RLE signature');
-assert([2,n,n,2,14,48].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
+assert([2,n,n,2,14,32].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
 function runtimeFrame(index) {
   let at=blob.readUInt32LE(28+index*8);
   const end=at+blob.readUInt32LE(32+index*8),out=Buffer.alloc(n*n*4);
-  assert(at>=28+76*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
+  assert(at>=28+60*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
   let pixel=0;
   while(at<end) {
     const tag=blob[at++],count=tag&127;
@@ -41,10 +41,61 @@ function runtimeFrame(index) {
   assert(pixel===n*n&&at===end,'Incomplete runtime frame');
   return out;
 }
+// A walking drawing has one connected silhouette, including all visible paws.
+// The caller also checks that the entire outer border is transparent.
+function checkWalkSilhouette(rgba,label) {
+  const mask=new Uint8Array(n*n);
+  let visible=0;
+  for(let p=0;p<mask.length;p++) if(rgba[p*4+3]>=128) {mask[p]=1;visible++;}
+  const start=mask.indexOf(1);
+  assert(start>=0,'Empty walking silhouette: '+label);
+  const queue=new Int32Array(visible);
+  queue[0]=start;mask[start]=0;
+  let reached=1;
+  for(let i=0;i<reached;i++) {
+    const p=queue[i];
+    for(const next of [p-1,p+1,p-n,p+n]) if(mask[next]===1) {
+      mask[next]=0;queue[reached++]=next;
+    }
+  }
+  assert(reached===visible,'Detached part in walking silhouette: '+label);
+}
+// Measure the centre of the lowest six opaque rows of each toe. Where the new
+// swing paw crosses the planted leg, use the changed pixels to distinguish it.
+function toePosition(rgba,left,right,previous) {
+  const pixels=[];
+  for(let y=302;y<349;y++) for(let x=left;x<right;x++) {
+    const p=(y*n+x)*4;
+    if(rgba[p+3]<128) continue;
+    if(previous && ![0,1,2,3].some(c=>Math.abs(rgba[p+c]-previous[p+c])>=24)) continue;
+    pixels.push({x,y});
+  }
+  assert(pixels.length>0,'Missing hind paw in F07');
+  const bottom=pixels.at(-1).y;
+  const toe=pixels.filter(pixel=>pixel.y>=bottom-5);
+  return {x:Math.round(10*toe.reduce((sum,pixel)=>sum+pixel.x,0)/toe.length)/10,y:bottom};
+}
+function checkHindPaw(before,after,yuri) {
+  const previous=toePosition(before,20,137);
+  const revised=toePosition(after,143,196,before);
+  const ground=toePosition(before,139,205).y;
+  const yuriClearance=toePosition(yuri,130,205).y-toePosition(yuri,20,119).y;
+  const advance=Math.round((revised.x-previous.x)*10)/10;
+  assert(advance>=65&&advance<=85,'F07 swing paw should reach the arrow beside the planted hind leg');
+  assert(Math.abs(ground-revised.y-yuriClearance)<=3,'F07 swing-paw clearance differs from Yuri');
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+    const p=(y*n+x)*4;
+    if(x<78||x>191||y<211||y>338||(x>=133&&y>=329))
+      assert(before.readUInt32LE(p)===after.readUInt32LE(p),'F07 changed outside the hind leg or on the planted toes');
+    if(x>=75&&x<115&&y>=303&&y<338) assert(after[p+3]<128,'F07 retained the old dangling foot');
+  }
+  return {previous,revised,advance,clearance:ground-revised.y,yuriClearance};
+}
 let preResizePixels=0,transformedPixels=0,visibleTotal=0,greenBackgroundRemoved=0;
 let neutralCorePreserved=0,partialAlphaPixels=0,paddingPixels=0;
 let discardedBackgroundPixels=0,reusedBackgroundPixels=0;
 const cats=[];
+let yuriF07,revisedHindPaw;
 for(let catIndex=0;catIndex<approved.length;catIndex++) {
   const spec=approved[catIndex],{name,sourceWidth,sourceHeight,rowOrigins,rowHeights}=spec;
   const input=fs.readFileSync(path.join(project,'art_source/reference',name+'_walk_sheet.jpg'));
@@ -55,13 +106,6 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
   assert(imported.sha256===spec.sha256&&imported.sourceWidth===sourceWidth&&imported.sourceHeight===sourceHeight,'Import report source mismatch: '+name);
   assert(imported.frames.length===8&&imported.cellSize===n&&imported.displayGroundExclusive===ground,'Import report frame geometry mismatch');
   assert(same(imported.rowOrigins,rowOrigins)&&same(imported.rowHeights,rowHeights),'Unapproved row extraction geometry');
-  const correction=imported.walkCorrection;
-  assert(Boolean(correction)===(name==='onyankopon'),'Walk correction must apply to Onyankopon only');
-  if(correction) {
-    const painted=await sharp(path.join(project,'art_source/overlays/onyankopon_walk_fur.png')).ensureAlpha().raw().toBuffer();
-    assert(correction.runtimeRgbaSha256.length===8,'Corrected runtime digests missing');
-    assert(hash(painted)===correction.paintedPose.rgbaSha256,'Painted artwork digest mismatch');
-  }
   const {data:sheet,info:sheetInfo}=await sharp(path.join(project,'build/assets',name+'_walk8.png')).raw().toBuffer({resolveWithObject:true});
   assert(sheetInfo.width===n*4&&sheetInfo.height===n*2&&sheetInfo.channels===4,'Wrong transparent contact sheet geometry');
   const files=fs.readdirSync(path.join(project,'build/assets/walk')).filter(x=>x.startsWith(name+'_walk_')&&x.endsWith('.png'));
@@ -99,34 +143,42 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
     assert(record.cropRgbSha256===hash(cropRgb),'Pre-resize source crop RGB hash mismatch: '+name+' F'+(slot+1));
     assert(record.preResizeRgbaSha256===hash(keyed),'Pre-resize alpha / RGB / padding hash mismatch: '+name+' F'+(slot+1));
     assert(greenRemoved>100000&&neutralPreserved>30000,'Missing source green background or solid fur core');
-    const expected=await sharp(keyed,{raw:{width:sourceCell,height:sourceCell,channels:4}})
+    const fromSheet=await sharp(keyed,{raw:{width:sourceCell,height:sourceCell,channels:4}})
       .resize(n,n,{kernel:'lanczos3'}).raw().toBuffer();
+    let expected=fromSheet;
+    if(name==='yuri'&&slot===6) yuriF07=fromSheet;
+    if(name==='onyankopon'&&slot===6) {
+      const file='walk/onyankopon_f07.png';
+      const bytes=fs.readFileSync(path.join(project,'art_source',file));
+      const digest='f2431e17d2db5933e6bd555ae153072b4e69aaaa34fa1cae26d8324b043f07a8';
+      assert(hash(bytes)===digest,'Unapproved F07 drawing');
+      assert(record.artwork?.file===file&&record.artwork.sha256===digest&&
+        record.artwork.sheetRgbaSha256===hash(fromSheet),'F07 drawing provenance differs');
+      expected=await sharp(bytes).raw().toBuffer();
+      revisedHindPaw=checkHindPaw(fromSheet,expected,yuriF07);
+    } else assert(!record.artwork,'Unexpected replacement walking frame');
     const {data:png,info:frameInfo}=await sharp(path.join(project,'build/assets/walk',`${name}_walk_${String(slot+1).padStart(2,'0')}.png`)).raw().toBuffer({resolveWithObject:true});
     assert(frameInfo.width===n&&frameInfo.height===n&&frameInfo.channels===4,'Wrong runtime walking PNG geometry');
-    assert(record.rgbaSha256===hash(expected),'RGBA after fixed crop and resampling differs');
-    if(correction) {
-      assert(!png.equals(expected),'Onyankopon walk rebuild was not applied');
-      assert(correction.runtimeRgbaSha256[slot]===hash(png),'Corrected runtime RGBA hash mismatch');
-    } else assert(png.equals(expected),`Uniformly resampled RGBA differs: ${name} F${slot+1}`);
+    assert(record.rgbaSha256===hash(expected),'Approved full-frame RGBA differs');
+    assert(png.equals(expected),`Walk frame differs from complete source drawing: ${name} F${slot+1}`);
     for(let y=0;y<n;y++) {
       const sheetAt=((row*n+y)*n*4+col*n)*4;
       assert(png.subarray(y*n*4,(y+1)*n*4).equals(sheet.subarray(sheetAt,sheetAt+n*4)),'PNG / contact sheet frame order mismatch');
     }
     const raw=runtimeFrame(catIndex*14+slot);
-    let visible=0,bottom=0,partial=0,opaque=0,solid=0;
+    let visible=0,bottom=0,partial=0,opaque=0;
     for(let pixel=0;pixel<n*n;pixel++) {
       const p=pixel*4,a=png[p+3],x=pixel%n,y=Math.floor(pixel/n);
       assert(raw[p]===Math.round(png[p+2]*a/255)&&raw[p+1]===Math.round(png[p+1]*a/255)
         &&raw[p+2]===Math.round(png[p]*a/255)&&raw[p+3]===a,'Walking PNG / embedded runtime RLE differs');
       if(a){visible++;bottom=Math.max(bottom,y+1);if(a===255)opaque++;else partial++;}
-      // The painted texture has slight alpha variation even inside the fur.
-      if(a>=(correction?248:255))solid++;
       if(x===0||y===0||x===n-1||y===n-1)assert(a===0,'Foreground reaches runtime image boundary');
       transformedPixels++;
     }
-    assert(visible>20000&&visible<80000&&solid>20000,'Unexpected runtime visible/solid fur coverage');
+    assert(visible>20000&&visible<80000&&opaque>20000,'Unexpected runtime visible/solid fur coverage');
+    checkWalkSilhouette(png,`${name} F${slot+1}`);
     assert(bottom<=ground,'Runtime foreground exceeds preserved placement reference');
-    if(!correction) assert(record.visiblePixels===visible&&record.groundExclusive===bottom,'Import report measured visibility mismatch');
+    assert(record.visiblePixels===visible&&record.groundExclusive===bottom,'Import report measured visibility mismatch');
     visibleTotal+=visible;maximumBottom=Math.max(maximumBottom,bottom);partialAlphaPixels+=partial;
     catGreenRemoved+=greenRemoved;catNeutralPreserved+=neutralPreserved;
     frames.push({frame:slot+1,crop,sourceCellSize:sourceCell,padding,resized:{width:n,height:n},scale,
@@ -153,13 +205,14 @@ for(const text of ['mknkDesktopCats','\\mknkDesktopCats','\\settings.ini','v'+ve
   assert(exe.includes(Buffer.from(text,'utf16le')),'Missing app identity/version: '+text);
 assert(partialAlphaPixels>0,'Expected smooth matte/resampled alpha edges');
 const report={result:'PASS',version,cats,walkingFramesPerCat:8,restFramesPerCat:6,baseFramesPerCat:14,
-  runPosesPerCat:16,totalEmbeddedPoses:76,
-  walkSource:'2026-09-14 uploaded Gemini_Generated_Image JPEG sheets',originalSourceBytesVerified:true,
+  runPosesPerCat:16,totalEmbeddedPoses:60,
+  walkSource:'2026-09-14 JPEG sheets and the authored Onyankopon F07 whole-frame revision',originalSourceBytesVerified:true,
   sourceCropRgbPreservedBeforeResize:true,exactPreResizeSourceRgbPixels:preResizePixels,preResizeSourceRgbMismatches:0,
   sourceUniformScale:scale,sourceCellSize:sourceCell,runtimeRgbResampled:true,resamplingKernel:'lanczos3',
   transformedRgbaPixelsChecked:transformedPixels,transformedRgbaMismatches:0,
-  sourceFrameOrderVerified:true,uniformResampledSourceRgbaVerified:true,onyankoponWalkingPoses:24,
-  onyankoponPaintedArtworkHashVerified:true,
+  sourceFrameOrderVerified:true,originalSheetFramesUsed:15,revisedWholeFramesUsed:1,wholeWalkDrawingsVerifiedPerCat:8,
+  revisedHindPaw,
+  connectedWalkSilhouettesVerified:true,
   visiblePixels:visibleTotal,greenBackgroundPixelsRemoved:greenBackgroundRemoved,neutralCorePixelsPreserved:neutralCorePreserved,
   partialAlphaPixels,paddingPixels,discardedBackgroundPixels,reusedBackgroundPixels,
   sourceCropCoordinateMismatches:0,sourcePoseWarp:false,sourceFrameReordering:false,sourcePerFrameAlignment:false,
