@@ -3,6 +3,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {importReference,SOURCES,CELL_SIZE,FRAME_COUNT,CYCLE_MS} from './import_reference.mjs';
 import {importRest,REST_COUNT,REST_ACTIONS} from './import_rest.mjs';
+import {importRun,RUN_POSES,RUN_COLUMNS,RUN_STRIDE} from './run_animation.mjs';
 import {
   correctOnyankoponWalk, onyankoponWalkReport, WALK_CYCLE_COLUMNS, WALK_POSES_PER_FRAME,
 } from './onyankopon_walk.mjs';
@@ -11,9 +12,10 @@ const sharp=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
   ? require(path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES,'sharp')):require('sharp');
 const [,,sourceDir,outputDir]=process.argv;
 if(!sourceDir||!outputDir) throw new Error('usage: build_assets.mjs <reference-dir> <output-dir>');
-const n=CELL_SIZE,frames=[],extraPoses=[],reports={},restReports={};
+const n=CELL_SIZE,frames=[],extraPoses=[],runPoses=[],reports={},restReports={};
 const totalFrames=FRAME_COUNT+REST_COUNT;
 const restDir=path.join(path.dirname(sourceDir),'rest');
+const runDir=path.join(path.dirname(sourceDir),'run');
 const paintedPath=path.join(path.dirname(sourceDir),'overlays','onyankopon_walk_fur.png');
 const {data:painted,info:paintedInfo}=await sharp(paintedPath).ensureAlpha().raw().toBuffer({resolveWithObject:true});
 if(paintedInfo.width!==n||paintedInfo.height!==n) throw new Error('Unexpected Onyankopon artwork dimensions');
@@ -79,6 +81,9 @@ for(const name of Object.keys(SOURCES)) {
     frames.push(encode(cells[slot]));
   }
   await writeSheet(`${name}_walk8.png`,cells,4);
+  const run=await importRun(sharp,runDir,name,n);
+  await writeSheet(`${name}_run_cycle.png`,run,RUN_COLUMNS);
+  runPoses.push(...run.map(encode));
   reports[name]=report;
   const rest=await importRest(sharp,restDir,name);
   if(rest.cells.length!==REST_COUNT) throw new Error('Incorrect restored pose count');
@@ -94,9 +99,9 @@ for(const name of Object.keys(SOURCES)) {
 }
 // Format 2 keeps the two cats' original slot indices and appends the
 // additional Onyankopon poses in playback order.
-frames.push(...extraPoses);
+frames.push(...extraPoses,...runPoses);
 const header=Buffer.alloc(28+frames.length*8);header.write('MKCT',0,'ascii');
-[2,n,n,2,totalFrames,extraPoses.length].forEach((v,i)=>header.writeUInt32LE(v,4+i*4));
+[2,n,n,2,totalFrames,extraPoses.length+runPoses.length].forEach((v,i)=>header.writeUInt32LE(v,4+i*4));
 let offset=header.length;
 frames.forEach((bytes,i)=>{header.writeUInt32LE(offset,28+i*8);header.writeUInt32LE(bytes.length,32+i*8);offset+=bytes.length;});
 const blob=Buffer.concat([header,...frames]);
@@ -106,7 +111,8 @@ fs.writeFileSync(path.join(outputDir,'rest-import.json'),JSON.stringify(restRepo
 fs.writeFileSync(path.join(outputDir,'asset-report.json'),JSON.stringify({version:fs.readFileSync(new URL('../VERSION',import.meta.url),'utf8').trim(),width:n,height:n,cats:2,
   framesPerCat:totalFrames,walkingFramesPerCat:FRAME_COUNT,restingFramesPerCat:REST_COUNT,
   onyankoponWalkingPoses:FRAME_COUNT+extraPoses.length,onyankoponCycleColumns:WALK_CYCLE_COLUMNS,
-  restActions:REST_ACTIONS,frameOrder:'F01..F08, sit, sleep, stretch, paw, jump, alert; then Onyankopon in-between poses',normalCycleMs:CYCLE_MS.normal,
+  runPosesPerCat:RUN_POSES,runCycleColumns:RUN_COLUMNS,runStride:RUN_STRIDE,
+  restActions:REST_ACTIONS,frameOrder:'F01..F08, sit, sleep, stretch, paw, jump, alert; then Onyankopon walk in-betweens, Yuri run, Onyankopon run',normalCycleMs:CYCLE_MS.normal,
   cycleMs:CYCLE_MS,encodedBytes:blob.length,uncompressedBytes:frames.length*n*n*4,
   originalSourceBytesPreserved:true,sourceRgbPreserved:false,wholeFrameUniformResampling:true,alphaEstimated:true,displayFormat:'premultiplied BGRA'},null,2));
-console.log(`sprites: ${FRAME_COUNT} Yuri and ${FRAME_COUNT+extraPoses.length} Onyankopon walking poses, ${REST_COUNT} restored poses per cat, ${blob.length} bytes`);
+console.log(`sprites: ${FRAME_COUNT} Yuri and ${FRAME_COUNT+extraPoses.length} Onyankopon walking poses, ${RUN_POSES} gallop poses and ${REST_COUNT} restored poses per cat, ${blob.length} bytes`);

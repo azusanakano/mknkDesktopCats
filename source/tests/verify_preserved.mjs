@@ -17,6 +17,12 @@ const existingSource=file=>{
 // Compare the v1.9.10 baseline outside the gesture renderer, timer and action
 // menu. render_test.c exercises those three paths for both cats.
 const unaffectedMain=existingSource('src/main.c')
+  .replace('#include "run_animation.h"\n', '')
+  .replace('static BYTE* g_runFrames[PET_COUNT][RUN_POSES];\n', '')
+  .replace('  int galloping = uses_run_gait(pet->behavior.state, g_settings.speedIndex);\n' +
+    '  if (galloping) run_advance(&pet->reference, elapsed, g_speeds[g_settings.speedIndex]);\n' +
+    '  else reference_advance(', '  reference_advance(')
+  .replace('  if (galloping) stride = RUN_STRIDE;\n', '')
   .replace('#include "gesture_animation.h"\n', '')
   .replace('  int renderedGesture;\n', '')
   .replace(/^static void refresh_timer\(void\) \{[\s\S]*?^\}\n/m, '')
@@ -31,7 +37,7 @@ const unaffectedMain=existingSource('src/main.c')
     '    pet->hwnd = CALL(CreateWindowExW)(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,')
   .replace('    pet->hwnd = hwnd;\n    return CALL(DefWindowProcW)(hwnd, msg, wParam, lParam);',
     '    pet->hwnd = hwnd;\n    return TRUE;')
-  .replace(/static int init_sprites\(void\) \{[\s\S]*?(?=static void free_sprites\(void\))/, '')
+  .replace(/static int decode_sprites\([\s\S]*?(?=static void free_sprites\(void\))/, '')
   .replace(/static int frame_count_for_pet\([\s\S]*?(?=static int create_pet_surface\()/, '')
   .replace(/static void render_pet\(Pet\* pet\) \{[\s\S]*?(?=static void get_work_area\()/, '')
   .replace('static BYTE* g_onyankoponExtra[ONYANKOPON_EXTRA_POSES];\n','')
@@ -62,8 +68,8 @@ for(const [file,expected] of Object.entries(baseline.restPng))
 const reportPath=path.join(project,'build/reference-validation.json');
 const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
 report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+2,
-  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
-  allRestRgbaAndImportParametersUnchanged:true,walkCycleTimingUnchanged:true,yuriWindowMovementUnchanged:true,
+  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
+  allRestRgbaAndImportParametersUnchanged:true,ordinaryWalkClockUnchanged:true,ordinaryYuriWalkMovementUnchanged:true,
   settingsCodeUnchanged:true,jumpTrajectoryUnchanged:true};
 fs.writeFileSync(reportPath,JSON.stringify(report,null,2));
 console.log(JSON.stringify(report.preservedFromV190));

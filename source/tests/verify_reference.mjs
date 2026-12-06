@@ -23,11 +23,11 @@ const blob=fs.readFileSync(path.join(project,'build/assets/sprites.rle'));
 const exe=fs.readFileSync(path.join(project,'dist/mknkDesktopCats.exe'));
 assert(exe.indexOf(blob)>=0,'EXE does not contain the complete current asset bundle');
 assert(blob.subarray(0,4).toString()==='MKCT','Wrong RLE signature');
-assert([2,n,n,2,14,16].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
+assert([2,n,n,2,14,48].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
 function runtimeFrame(index) {
   let at=blob.readUInt32LE(28+index*8);
   const end=at+blob.readUInt32LE(32+index*8),out=Buffer.alloc(n*n*4);
-  assert(at>=28+44*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
+  assert(at>=28+76*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
   let pixel=0;
   while(at<end) {
     const tag=blob[at++],count=tag&127;
@@ -152,7 +152,8 @@ assert(version===JSON.parse(fs.readFileSync(path.join(project,'package.json'),'u
 for(const text of ['mknkDesktopCats','\\mknkDesktopCats','\\settings.ini','v'+version])
   assert(exe.includes(Buffer.from(text,'utf16le')),'Missing app identity/version: '+text);
 assert(partialAlphaPixels>0,'Expected smooth matte/resampled alpha edges');
-const report={result:'PASS',version,cats,walkingFramesPerCat:8,restFramesPerCat:6,totalFramesPerCat:14,
+const report={result:'PASS',version,cats,walkingFramesPerCat:8,restFramesPerCat:6,baseFramesPerCat:14,
+  runPosesPerCat:16,totalEmbeddedPoses:76,
   walkSource:'2026-09-14 uploaded Gemini_Generated_Image JPEG sheets',originalSourceBytesVerified:true,
   sourceCropRgbPreservedBeforeResize:true,exactPreResizeSourceRgbPixels:preResizePixels,preResizeSourceRgbMismatches:0,
   sourceUniformScale:scale,sourceCellSize:sourceCell,runtimeRgbResampled:true,resamplingKernel:'lanczos3',

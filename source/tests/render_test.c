@@ -95,7 +95,39 @@ static BYTE* test_sprite(int frame) {
   return pixels;
 }
 
+/* Put the RLE slot number in the first pixel of each frame. This checks
+   the production loader and cache indexing independently of the atlas writer. */
+static void check_sprite_slots(void) {
+  enum { count = 76, pixels = SOURCE_W * SOURCE_H, header = 28 + count * 8,
+         frameBytes = 5 + (pixels - 1 + 126) / 127 };
+  size_t bytes = header + count * frameBytes;
+  BYTE* blob = calloc(1, bytes);
+  assert(blob);
+  memcpy(blob, "MKCT", 4);
+  const DWORD geometry[] = {2, SOURCE_W, SOURCE_H, 2, 14, 48};
+  memcpy(blob + 4, geometry, sizeof(geometry));
+  for (int i = 0; i < count; i++) {
+    DWORD offset = header + i * frameBytes, length = frameBytes;
+    memcpy(blob + 28 + i * 8, &offset, 4);
+    memcpy(blob + 32 + i * 8, &length, 4);
+    BYTE* p = blob + offset;
+    p[0] = 1; p[1] = (BYTE)i; p[4] = 255; p += 5;
+    for (int left = pixels - 1; left > 0; left -= 127) *p++ = (BYTE)(128 | int_min(left, 127));
+  }
+  assert(decode_sprites(blob, bytes));
+  for (int cat = 0; cat < 2; cat++) {
+    for (int pose = 0; pose < 14; pose++)
+      assert(frame_pixels(cat, pose)[0] == 14 * cat + pose);
+    if (cat == 1) for (int i = 0; i < 16; i++)
+      assert(frame_pixels(cat, 14+i)[0] == 28+i);
+    for (int i = 0; i < 16; i++)
+      assert(frame_pixels(cat, frame_count_for_pet(cat)-16+i)[0] == 44+cat*16+i);
+  }
+  free_sprites(); free(blob);
+}
+
 int main(void) {
+  check_sprite_slots();
   for (int cat = 0; cat < 2; cat++) {
   uploads = moves = allocations = 0;
   g_settings = (Settings){0};
@@ -108,6 +140,8 @@ int main(void) {
   }
   if (cat == 1) for (int i = 0; i < ONYANKOPON_EXTRA_POSES; i++)
     g_onyankoponExtra[i] = test_sprite(FRAME_COUNT + i);
+  for (int i = 0; i < (int)RUN_POSES; i++)
+    g_runFrames[cat][i] = test_sprite(64 + cat * RUN_POSES + i);
   int cacheCount = frame_count_for_pet(cat);
   for (int sizeIndex = 0; sizeIndex < 3; sizeIndex++) {
     g_settings.sizeIndex = sizeIndex;
@@ -194,6 +228,55 @@ int main(void) {
       }
     }
   }
+  /* Every explicit run and the fast Walk setting use all sixteen poses,
+     at the requested pace, including an entire loop facing left. */
+  const int firstRun = cacheCount - RUN_POSES;
+  for (int speed = 0; speed < 3; speed++) for (int dir = -1; dir <= 1; dir += 2) {
+    const int movingStates[] = {STATE_WALK, STATE_RUN};
+    for (int which = 0; which < 2; which++) {
+      int state = movingStates[which];
+      if (state == STATE_WALK && speed < 2) continue;
+      g_settings.speedIndex = speed;
+      pet.direction = dir; pet.x = 300; pet.reference = (ReferenceWalk){0};
+      begin_pet_state(&pet, state); update_reference_walk(&pet, 0); render_pet(&pet);
+      assert(pet.renderedFrame == firstRun && pet.pixels[1] == 64 + cat * RUN_POSES);
+      int last = 0, transitions = 0;
+      int period = 2400 / g_speeds[speed] / (state == STATE_RUN ? 2 : 1);
+      for (int ms = 1; ms <= period; ms++) {
+        update_reference_walk(&pet, 1);
+        int expected = ms * (int)RUN_POSES / period % RUN_POSES;
+        if (expected != last) {
+          render_pet(&pet); transitions++;
+          assert(pet.renderedFrame == firstRun + expected);
+          assert(pet.pixels[1] == 64 + cat * RUN_POSES + expected);
+          assert(pet.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
+          last = expected;
+        }
+      }
+      assert(transitions == RUN_POSES && pet.reference.slot == 0 && pet.reference.phaseUnits == 0);
+      assert(pet.x == 300 + dir * (int)(RUN_STRIDE * g_sizes[g_settings.sizeIndex] / 256));
+      int afterLoop = pet.x;
+      update_reference_walk(&pet, 250); render_pet(&pet);
+      assert(pet.renderedFrame == firstRun + 1); /* Even a stalled timer shows the next pose. */
+      assert((pet.x - afterLoop) * dir <= (int)(RUN_STRIDE * pet.surfaceSize / (256 * RUN_POSES)) + 1);
+      BYTE* cache = pet.frameCache;
+      size_t bytes = (size_t)pet.surfaceSize * pet.surfaceSize * 4;
+      int cacheIndex = pet.renderedFrame + (dir < 0 ? cacheCount : 0);
+      pet.frameCache = NULL; pet.rendered = 0; render_pet(&pet);
+      assert(memcmp(pet.pixels, cache + cacheIndex * bytes, bytes) == 0);
+      pet.frameCache = cache;
+      for (int mode = 0; mode < 4; mode++) {
+        g_settings.paused = mode == 0; pet.visible = mode != 1;
+        pet.dragging = mode == 2; g_fullscreenHidden = mode == 3;
+        ReferenceWalk clock = pet.reference;
+        int x = pet.x;
+        update_reference_walk(&pet, 100); render_pet(&pet);
+        assert(pet.x == x && memcmp(&pet.reference, &clock, sizeof(clock)) == 0);
+      }
+      g_settings.paused = 0; pet.visible = 1; pet.dragging = 0; g_fullscreenHidden = 0;
+    }
+  }
+  g_settings.speedIndex = 1;
   /* Resting never advances the walking clock or drifts horizontally; pause,
      hide/fullscreen and dragging freeze BOTH state duration and gait phase. */
   const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP,
@@ -298,16 +381,22 @@ int main(void) {
   RECT observedArea; get_work_area(&pet, &observedArea);
   assert(lastMonitorRect.left == -1700 && lastMonitorRect.top == 40);
   assert(lastMonitorRect.right == -1700 + g_sizes[g_settings.sizeIndex]);
-  /* Current pose persists if speed changes before the next frame boundary. */
+  /* Changing speed switches families immediately at the same gait phase. */
+  pet.reference.slot = 5; pet.reference.phaseUnits = 150; pet.frame = walk_frames[5];
+  ReferenceWalk beforeSpeed = pet.reference;
   g_settings.speedIndex = 2;
-  render_pet(&pet); assert(pet.renderedFrame == walk_frames[0]);
-  int at = pet.x; update_pet(&pet); assert(pet.x == at && pet.frame == walk_frames[0]);
+  render_pet(&pet); assert(pet.renderedFrame == firstRun + 11);
+  int at = pet.x; update_pet(&pet); assert(pet.x == at && pet.frame == walk_frames[5]);
+  g_settings.speedIndex = 0; render_pet(&pet);
+  assert(pet.renderedFrame == (cat == 1 ? FRAME_COUNT + 10 : walk_frames[5]));
+  assert(memcmp(&pet.reference, &beforeSpeed, sizeof(beforeSpeed)) == 0);
   frozen = uploads + moves;
   pet.visible = 0; pet.frame = 6; render_pet(&pet);
   assert(uploads + moves == frozen);
   destroy_pet_surface(&pet);
   for (int frame = 0; frame < FRAME_COUNT; frame++) free(g_frames[cat][frame]);
   if (cat == 1) for (int i = 0; i < ONYANKOPON_EXTRA_POSES; i++) free(g_onyankoponExtra[i]);
+  for (int i = 0; i < (int)RUN_POSES; i++) free(g_runFrames[cat][i]);
   }
   /* Test the actual action-menu dispatcher: both cat menus reach every
      action, preserve the other cat, and reject unrelated menu identifiers. */
@@ -363,6 +452,9 @@ int main(void) {
   g_pets[0].dragging = 0; g_pets[0].visible = 0; refresh_timer(); assert(requestedTimer == 200);
   g_pets[0].visible = 1; refresh_timer(); assert(requestedTimer == SIMULATION_MS);
   begin_pet_state(&g_pets[1], STATE_WALK); refresh_timer(); assert(requestedTimer == TIMER_MS);
-  puts("renderer: both cats; all sizes/directions, 44 cached poses, subposes, move-only updates, hearts, pause/hide/drag clocks, stationary rest, sleep/stretch/walk recovery, action menus, encounters, adaptive idle timer PASS");
+  g_settings.speedIndex = 2;
+  begin_pet_state(&g_pets[1], STATE_RUN); refresh_timer(); assert(requestedTimer == RUN_FAST_TIMER_MS);
+  begin_pet_state(&g_pets[0], STATE_WALK); refresh_timer(); assert(requestedTimer == RUN_FAST_TIMER_MS);
+  puts("renderer: 76 cached poses, 16-pose gallops, phase-preserving gait switches, both cats/directions, walk stride, stationary gestures, freeze/resume, layer cache and adaptive timers PASS");
   return 0;
 }

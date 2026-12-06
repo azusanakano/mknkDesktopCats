@@ -13,6 +13,8 @@ const restActions=['sit','sleep','stretch','paw','jump','alert'];
 const walkingFrames=asset.walkingFramesPerCat;
 if(walkingFrames!==8 || asset.framesPerCat!==walkingFrames+restActions.length)
   throw new Error('Expected eight walking frames and six restored poses');
+if(asset.runPosesPerCat!==16 || asset.runCycleColumns!==4)
+  throw new Error('Expected two 4 by 4 running cycles');
 const gestures=await buildGesturePreviews(project);
 const data=Object.entries(SOURCES).map(([name,source],index)=>{
   const report=reports[name];
@@ -34,6 +36,7 @@ const data=Object.entries(SOURCES).map(([name,source],index)=>{
     restGroundExclusive:restReport.displayGroundExclusive,rest,gestures:gestures[index],
     sourceWidth:report.sourceWidth,sourceHeight:report.sourceHeight,sourceCellSize:report.sourceCellSize,
     columns:report.columns,rows:report.rows,crops:report.frames.map(frame=>frame.crop),cycle,
+    run:'data:image/png;base64,'+fs.readFileSync(path.join(artwork,name+'_run_cycle.png')).toString('base64'),
     original:'data:image/jpeg;base64,'+original.toString('base64'),
     sheet:'data:image/png;base64,'+fs.readFileSync(path.join(artwork,name+'_walk8.png')).toString('base64')};
 });
@@ -44,6 +47,6 @@ fs.mkdirSync(path.dirname(output),{recursive:true});
 fs.writeFileSync(output,template.replace('__IMAGE_DATA__',JSON.stringify(data))
   .replaceAll('__APP_VERSION__',asset.version)
   .replace('__VIEWER_CONFIG__',JSON.stringify({cellSize:asset.width,frames:walkingFrames,
-    restActions,cycleMs:asset.cycleMs,jumpTicks,
+    restActions,cycleMs:asset.cycleMs,jumpTicks,runFrames:asset.runPosesPerCat,runColumns:asset.runCycleColumns,
     commonGround:Math.max(...data.flatMap(p=>[p.groundExclusive,p.restGroundExclusive]))})));
-console.log('Two-cat offline viewer written with walking cycles, rest poses and animated gestures');
+console.log('Two-cat offline viewer written with walking, running and rest animations');

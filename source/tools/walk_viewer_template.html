@@ -4,6 +4,8 @@
 <style>
 :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Yu Gothic",sans-serif;color:#203f34;background:#f1f4ed;color-scheme:light}*{box-sizing:border-box}body{margin:0}main{max-width:1060px;margin:auto;padding:34px 24px}.brand{font-size:12px;letter-spacing:.1em;color:#648171;margin:0 0 14px}h1{font-size:clamp(25px,4vw,37px);letter-spacing:-.04em;margin:0 0 12px;line-height:1.35}p{line-height:1.8}.sub{font-size:14px;color:#5f7368;margin:0 0 23px}.badge{display:inline-block;border:1px solid #b6c6ac;font-size:12px;font-weight:500;letter-spacing:0;border-radius:20px;padding:5px 11px;vertical-align:middle;margin-left:10px}.panels,.originals{display:grid;grid-template-columns:1fr 1fr;gap:18px}.panel{background:white;border:1px solid #d6e0cd;border-radius:20px;overflow:hidden}.panel h2{margin:0;padding:17px 20px;border-bottom:1px solid #e5ebdf;font-size:16px;display:flex;align-items:center;gap:8px}.dot{width:9px;height:9px;border-radius:50%;background:#d79069}.dot.ony{background:#966247}.stage{display:flex;justify-content:center;align-items:center;background:#e5ecdd;min-height:278px}.stage canvas{width:256px;max-width:100%;height:auto;display:block}.frames{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;padding:14px}.frame{padding:0 2px 3px;border:2px solid transparent;border-radius:8px;background:#f4f6ef;color:#496048;cursor:pointer;font-size:11px;min-width:0}.frame[aria-current="true"]{border-color:#527441;background:#e8f1db}.frame canvas{width:100%;height:auto;display:block}.controls{background:#234a37;border-radius:17px;padding:16px;margin:18px 0;display:flex;align-items:center;gap:10px;color:#f4f7ee;flex-wrap:wrap}button,select{font:inherit}button{cursor:pointer}.control{min-height:44px;border:1px solid #c2d3b6;background:#fff;color:#27422e;border-radius:9px;padding:9px 15px}#play{background:#dcecbb;min-width:110px;border-color:#dcecbb}.count{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:650;min-width:105px}.options{display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:14px;margin:0 0 17px}.options label{display:flex;align-items:center;gap:8px}select{border:1px solid #c4d1b8;background:#fff;color:#23422f;border-radius:8px;padding:9px;min-height:42px}#seek{width:100%;accent-color:#527441;cursor:pointer;margin:0 0 15px}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #ca8054;outline-offset:3px}button:disabled{opacity:.45;cursor:default}.note{color:#657567;font-size:12px;border-top:1px solid #d5dfcc;padding-top:15px;margin-top:22px}.error{color:#963d31}details{margin-top:18px}summary{cursor:pointer;font-size:14px;padding:10px 0}.originals .stage{border:1px solid #d6e0cd;border-radius:15px}.original-sheet{display:block;width:100%;height:auto;border:1px solid #d6e0cd;border-radius:12px}.originals p{font-size:12px;margin:6px 0;color:#5a7161}.checker{background-color:#fff!important;background-image:linear-gradient(45deg,#d5d8d3 25%,transparent 25%),linear-gradient(-45deg,#d5d8d3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#d5d8d3 75%),linear-gradient(-45deg,transparent 75%,#d5d8d3 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
 @media(max-width:600px){main{padding:24px 12px}.panels{gap:10px}.panel h2{font-size:14px;padding:14px 10px}.stage{min-height:0}.frames{padding:8px;gap:4px}.frame{font-size:10px}.badge{display:table;margin:10px 0 0}.controls{padding:13px;gap:7px}.control{padding:8px 11px}.count{font-size:13px}.options{gap:12px;font-size:13px}select{padding:8px}.originals{gap:10px}}
+.frames.running{grid-template-columns:repeat(8,minmax(0,1fr))}
+@media(max-width:800px){.frames.running{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style></head><body><main>
 <p class="brand">ネコシステム社 / mknkDesktopCats</p>
 <h1>2匹のしぐさ<span class="badge">v__APP_VERSION__</span></h1>
@@ -12,7 +14,7 @@
 <option value="tilt">首をかしげる</option><option value="bow">しょんぼりする</option>
 <option value="look">あたりを見回す</option><option value="review">手元を確かめる</option>
 <option value="type">パソコンを打つ</option><option value="jump">ジャンプする</option>
-<option value="walk">歩く</option><option value="run">走る</option>
+<option value="walk">歩く</option><option value="run" selected>走る</option>
 <option value="sleep">眠る</option><option value="stretch">伸びをする</option>
 <option value="alert">こちらを見る</option></select></label></div>
 <div class="panels">
@@ -25,22 +27,23 @@
 <details id="comparison"><summary>元画像の同じコマと比較する</summary><div class="originals"><div><div class="stage"><canvas id="yuri-original" width="1" height="1" aria-label="ゆりちゃんの元画像"></canvas></div><p>ゆりちゃん · 添付JPEGの同じコマ</p></div><div><div class="stage"><canvas id="onyankopon-original" width="1" height="1" aria-label="オニャンコポンの元画像"></canvas></div><p>オニャンコポン · 添付JPEGの同じコマ</p></div></div></details>
 <details><summary>添付された元画像を全体表示する</summary><div class="originals"><div><img id="yuri-source-sheet" class="original-sheet" alt="ゆりちゃんの添付JPEG全体・左上から行順の8コマ"><p>ゆりちゃん · 元画像の縦横比を保持</p></div><div><img id="onyankopon-source-sheet" class="original-sheet" alt="オニャンコポンの添付JPEG全体・左上から行順の8コマ"><p>オニャンコポン · 元画像の縦横比を保持</p></div></div></details>
 <p id="error" class="error" role="alert"></p>
-<p class="note">左右キーでコマ送り、スペースキーで再生・一時停止ができます。<br>オニャンコポンは再生時に中間の姿勢も表示します。横に移動する歩行は同梱の動画で確認できます。</p>
+<p class="note">「歩く」で速さを「元気」にすると、2匹とも駆け足になります。左右キーでコマ送り、スペースキーで再生・一時停止ができます。</p>
 </main><script>
 'use strict';
 const data=__IMAGE_DATA__,config=__VIEWER_CONFIG__,el=id=>document.getElementById(id),buttons=[];
-let slot=0,action='paw',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=50;
+let slot=0,action='run',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=50;
 const loadImage=src=>{const image=new Image();image.src=src;return image;};
 const pets=data.map(p=>({
-  ...p,sheet:loadImage(p.sheet),original:loadImage(p.original),
+  ...p,sheet:loadImage(p.sheet),original:loadImage(p.original),run:loadImage(p.run),
   gestures:{...p.gestures,image:loadImage(p.gestures.image)},
   rest:Object.fromEntries(config.restActions.map(name=>[name,loadImage(p.rest[name])])),
   cycle:p.cycle?{...p.cycle,image:loadImage(p.cycle.image)}:null,
 }));
 const posesPerFrame=Math.max(...pets.map(p=>p.cycle?.posesPerFrame??1));
 const isWalking=()=>action==='walk'||action==='run';
-const frameCount=()=>isWalking()?config.frames:action==='jump'?config.jumpTicks+1:pets[0].gestures.actions[action]?.length??1;
-const currentPose=()=>isWalking()?slot*posesPerFrame+Math.floor(phase*posesPerFrame/frameInterval):slot;
+const isRunning=()=>action==='run'||(action==='walk'&&el('speed').value==='fast');
+const frameCount=()=>isRunning()?config.runFrames:isWalking()?config.frames:action==='jump'?config.jumpTicks+1:pets[0].gestures.actions[action]?.length??1;
+const currentPose=()=>isWalking()&&!isRunning()?slot*posesPerFrame+Math.floor(phase*posesPerFrame/frameInterval):slot;
 function stop(){playing=false;el('play').textContent='再生';el('play').setAttribute('aria-pressed','false');if(raf)cancelAnimationFrame(raf);raf=0;}
 function draw(canvas,pet,sourceSlot,original=false){
  const ctx=canvas.getContext('2d'),n=config.cellSize;
@@ -48,6 +51,9 @@ function draw(canvas,pet,sourceSlot,original=false){
  if(original){
    image=pet.original;crop=pet.crops[sourceSlot];
    dw=crop.width*n/pet.sourceCellSize;dh=crop.height*n/pet.sourceCellSize;
+ }else if(isRunning()){
+   image=pet.run;
+   crop={x:sourceSlot%config.runColumns*n,y:Math.floor(sourceSlot/config.runColumns)*n,width:n,height:n};
  }else if(isWalking()){
    const index=pet.cycle?currentPose():sourceSlot,columns=pet.cycle?.columns??pet.columns;
    image=pet.cycle?.image??pet.sheet;
@@ -76,7 +82,7 @@ function paint(){
  for(const pet of pets){
    draw(el(pet.name),pet,slot);
    el(pet.name).setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+'：'+label);
-   if(isWalking())draw(el(pet.name+'-original'),pet,slot,true);
+   if(isWalking()&&!isRunning())draw(el(pet.name+'-original'),pet,slot,true);
  }
  const count=frameCount();
  const position=isWalking()?'F'+String(slot+1).padStart(2,'0')+' / '+count:(slot*0.05).toFixed(2)+' 秒';
@@ -98,7 +104,29 @@ function tick(t){
 }
 function play(){if(!ready||playing||frameCount()===1)return;if(!el('loop').checked&&slot===frameCount()-1){slot=0;phase=0;paint();}playing=true;last=performance.now();el('play').textContent='一時停止';el('play').setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);}
 function choose(n){if(!ready||frameCount()===1)return;stop();phase=0;slot=(n+frameCount())%frameCount();paint();}
-function walkInterval(){return config.cycleMs[el('speed').value]/config.frames/(action==='run'?2:1);}
+function walkInterval(){return config.cycleMs[el('speed').value]/frameCount()/(action==='run'?2:1);}
+function updateFrameStrip(){
+ const moving=isWalking(),running=isRunning(),count=frameCount(),size=config.cellSize;
+ el('seek').max=count-1;
+ el('comparison').hidden=!moving||running;
+ if(el('comparison').hidden)el('comparison').open=false;
+ buttons.length=0;
+ for(const pet of pets){
+   const strip=el(pet.name+'-frames');
+   strip.classList.toggle('running',running);
+   strip.replaceChildren();strip.style.display=moving?'':'none';
+   if(!moving)continue;
+   const sheet=running?pet.run:pet.sheet,columns=running?config.runColumns:pet.columns;
+   for(let n=0;n<count;n++){
+     const b=document.createElement('button'),c=document.createElement('canvas');
+     const label='F'+String(n+1).padStart(2,'0');
+     b.type='button';b.className='frame';
+     b.setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+' '+label);
+     c.width=96;c.height=96;c.getContext('2d').drawImage(sheet,n%columns*size,Math.floor(n/columns)*size,size,size,0,0,96,96);
+     b.append(c,document.createTextNode(label));b.onclick=()=>choose(n);strip.appendChild(b);buttons.push({b,n});
+   }
+ }
+}
 function selectAction(){
  stop();action=el('action').value;slot=0;phase=0;
  const walking=isWalking(),count=frameCount();
@@ -109,25 +137,32 @@ function selectAction(){
  }
  frameInterval=walking?walkInterval():50;
  for(const id of ['play','prev','next','seek','loop'])el(id).disabled=count===1;
- el('speed').disabled=!walking;el('seek').hidden=count===1;el('seek').max=count-1;
- el('comparison').hidden=!walking;el('comparison').open=false;
+ el('speed').disabled=!walking;el('seek').hidden=count===1;updateFrameStrip();
  for(const pet of pets){
-   el(pet.name+'-frames').style.display=walking?'':'none';
    el(pet.name).height=config.cellSize+(action==='jump'?Math.floor(config.cellSize/3):0);
  }
  paint();play();
 }
 el('action').onchange=selectAction;
 el('play').onclick=()=>playing?stop():play();el('prev').onclick=()=>choose(slot-1);el('next').onclick=()=>choose(slot+1);el('seek').oninput=()=>choose(Number(el('seek').value));el('mirror').onchange=paint;
-el('speed').onchange=()=>{const nextInterval=walkInterval();phase=phase/frameInterval*nextInterval;frameInterval=nextInterval;last=performance.now();};
+el('speed').onchange=()=>{
+ const oldCount=Number(el('seek').max)+1;
+ const progress=(slot+phase/frameInterval)/oldCount;
+ frameInterval=walkInterval();
+ const position=progress*frameCount();slot=Math.floor(position);phase=(position-slot)*frameInterval;
+ if(oldCount!==frameCount())updateFrameStrip();
+ last=performance.now();paint();
+};
 el('bg').onchange=()=>document.querySelectorAll('.stage').forEach(stage=>{stage.classList.toggle('checker',el('bg').value==='checker');stage.style.backgroundColor=el('bg').value==='checker'?'#ffffff':el('bg').value;});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
 document.addEventListener('keydown',event=>{if(!ready||frameCount()===1||/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement.tagName))return;if(event.code==='Space'){event.preventDefault();playing?stop():play();}else if(event.code==='ArrowRight'){event.preventDefault();choose(slot+1);}else if(event.code==='ArrowLeft'){event.preventDefault();choose(slot-1);}});
-Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.gestures.image,...(p.cycle?[p.cycle.image]:[]),...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
+Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.run,p.gestures.image,...(p.cycle?[p.cycle.image]:[]),...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
+ for(const pet of pets){
+   if(pet.run.naturalWidth!==config.cellSize*config.runColumns||pet.run.naturalHeight!==config.cellSize*Math.ceil(config.runFrames/config.runColumns))throw new Error('Run atlas dimensions do not match');
+ }
  for(const pet of pets){if(pet.sheet.naturalWidth!==config.cellSize*pet.columns||pet.sheet.naturalHeight!==config.cellSize*pet.rows||pet.original.naturalWidth!==pet.sourceWidth||pet.original.naturalHeight!==pet.sourceHeight||Object.values(pet.rest).some(image=>image.naturalWidth!==config.cellSize||image.naturalHeight!==config.cellSize))throw new Error('Image dimensions do not match');for(const id of [pet.name,pet.name+'-original']){el(id).width=config.cellSize;el(id).height=config.cellSize;}const full=el(pet.name+'-source-sheet');full.src=pet.original.src;full.width=pet.sourceWidth;full.height=pet.sourceHeight;}
  el('seek').max=config.frames-1;
  ready=true;
- for(const pet of pets)for(let n=0;n<config.frames;n++){const b=document.createElement('button');b.type='button';b.className='frame';const label='F'+String(n+1).padStart(2,'0');b.setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+' '+label);const c=document.createElement('canvas');c.width=96;c.height=96;c.getContext('2d').drawImage(pet.sheet,n%pet.columns*config.cellSize,Math.floor(n/pet.columns)*config.cellSize,config.cellSize,config.cellSize,0,0,96,96);b.append(c,document.createTextNode(label));b.onclick=()=>choose(n);el(pet.name+'-frames').appendChild(b);buttons.push({b,n});}
  el('action').disabled=false;selectAction();
 }).catch(()=>{el('error').textContent='画像を開けませんでした。ファイルをブラウザーで開き直してください。';});
 </script></body></html>
