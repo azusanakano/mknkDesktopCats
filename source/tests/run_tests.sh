@@ -11,6 +11,8 @@ gcc -std=gnu11 -Wall -Wextra -I"$project_dir/src" "$project_dir/tests/animation_
 "$project_dir/build/animation_test"
 gcc -std=gnu11 -Wall -Wextra -I"$project_dir/src" "$project_dir/tests/behavior_test.c" -o "$project_dir/build/behavior_test"
 "$project_dir/build/behavior_test"
+gcc -std=gnu11 -O2 -I"$project_dir/src" "$project_dir/tests/gesture_test.c" -o "$project_dir/build/gesture_test"
+"$project_dir/build/gesture_test"
 gcc -std=gnu11 -Wall -Wextra -I"$project_dir/src" "$project_dir/tests/reference_test.c" -o "$project_dir/build/reference_test"
 "$project_dir/build/reference_test"
 gcc -std=gnu11 -O2 -fshort-wchar -ffunction-sections -fdata-sections -Wl,--gc-sections \

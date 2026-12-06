@@ -6,9 +6,15 @@
 @media(max-width:600px){main{padding:24px 12px}.panels{gap:10px}.panel h2{font-size:14px;padding:14px 10px}.stage{min-height:0}.frames{padding:8px;gap:4px}.frame{font-size:10px}.badge{display:table;margin:10px 0 0}.controls{padding:13px;gap:7px}.control{padding:8px 11px}.count{font-size:13px}.options{gap:12px;font-size:13px}select{padding:8px}.originals{gap:10px}}
 </style></head><body><main>
 <p class="brand">ネコシステム社 / mknkDesktopCats</p>
-<h1>歩く、座る、くつろぐ。<span class="badge">v__APP_VERSION__</span></h1>
-<p class="sub">オニャンコポンの腹毛と歩行を確認できます。コマ送りでは8つの姿勢を選べます。</p>
-<div class="options"><label>動作 <select id="action" disabled><option value="walk">歩く · 8コマ</option><option value="sit">座る</option><option value="sleep">眠る</option><option value="stretch">伸びをする</option><option value="paw">前足を上げる</option><option value="jump">ジャンプの姿勢</option><option value="alert">見上げる</option></select></label><span id="action-note">新しい歩行画像を再生中</span></div>
+<h1>2匹のしぐさ<span class="badge">v__APP_VERSION__</span></h1>
+<div class="options"><label>動作 <select id="action" disabled>
+<option value="paw">前足を振る</option><option value="sit">座る（まばたき）</option>
+<option value="tilt">首をかしげる</option><option value="bow">しょんぼりする</option>
+<option value="look">あたりを見回す</option><option value="review">手元を確かめる</option>
+<option value="type">パソコンを打つ</option><option value="jump">ジャンプする</option>
+<option value="walk">歩く</option><option value="run">走る</option>
+<option value="sleep">眠る</option><option value="stretch">伸びをする</option>
+<option value="alert">こちらを見る</option></select></label></div>
 <div class="panels">
 <section class="panel"><h2><span class="dot"></span>ゆりちゃん</h2><div class="stage"><canvas id="yuri" width="1" height="1" aria-label="ゆりちゃんの歩行"></canvas></div><div id="yuri-frames" class="frames"></div></section>
 <section class="panel"><h2><span class="dot ony"></span>オニャンコポン</h2><div class="stage"><canvas id="onyankopon" width="1" height="1" aria-label="オニャンコポンの歩行"></canvas></div><div id="onyankopon-frames" class="frames"></div></section>
@@ -23,56 +29,105 @@
 </main><script>
 'use strict';
 const data=__IMAGE_DATA__,config=__VIEWER_CONFIG__,el=id=>document.getElementById(id),buttons=[];
-const actionLabels={walk:'歩く',sit:'座る',sleep:'眠る',stretch:'伸びをする',paw:'前足を上げる',jump:'ジャンプの姿勢',alert:'見上げる'};
-let slot=0,action='walk',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=config.cycleMs.normal/config.frames;
+let slot=0,action='paw',playing=false,phase=0,last=0,raf=0,ready=false,shownPose=-1,frameInterval=50;
 const loadImage=src=>{const image=new Image();image.src=src;return image;};
 const pets=data.map(p=>({
   ...p,sheet:loadImage(p.sheet),original:loadImage(p.original),
+  gestures:{...p.gestures,image:loadImage(p.gestures.image)},
   rest:Object.fromEntries(config.restActions.map(name=>[name,loadImage(p.rest[name])])),
   cycle:p.cycle?{...p.cycle,image:loadImage(p.cycle.image)}:null,
 }));
 const posesPerFrame=Math.max(...pets.map(p=>p.cycle?.posesPerFrame??1));
-const currentPose=()=>slot*posesPerFrame+Math.floor(phase*posesPerFrame/frameInterval);
+const isWalking=()=>action==='walk'||action==='run';
+const frameCount=()=>isWalking()?config.frames:action==='jump'?config.jumpTicks+1:pets[0].gestures.actions[action]?.length??1;
+const currentPose=()=>isWalking()?slot*posesPerFrame+Math.floor(phase*posesPerFrame/frameInterval):slot;
 function stop(){playing=false;el('play').textContent='再生';el('play').setAttribute('aria-pressed','false');if(raf)cancelAnimationFrame(raf);raf=0;}
 function draw(canvas,pet,sourceSlot,original=false){
- const ctx=canvas.getContext('2d'),n=config.cellSize,isRest=action!=='walk'&&!original;
- const cycle=!isRest&&!original?pet.cycle:null;
- const index=cycle?currentPose():sourceSlot,columns=cycle?cycle.columns:pet.columns;
- const crop=isRest?{x:0,y:0,width:n,height:n}:original?pet.crops[sourceSlot]:
-   {x:index%columns*n,y:Math.floor(index/columns)*n,width:n,height:n};
- const image=isRest?pet.rest[action]:original?pet.original:cycle?cycle.image:pet.sheet;
- ctx.save();ctx.clearRect(0,0,n,n);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
+ const ctx=canvas.getContext('2d'),n=config.cellSize;
+ let image,crop,dy=0,dw=n,dh=n;
+ if(original){
+   image=pet.original;crop=pet.crops[sourceSlot];
+   dw=crop.width*n/pet.sourceCellSize;dh=crop.height*n/pet.sourceCellSize;
+ }else if(isWalking()){
+   const index=pet.cycle?currentPose():sourceSlot,columns=pet.cycle?.columns??pet.columns;
+   image=pet.cycle?.image??pet.sheet;
+   crop={x:index%columns*n,y:Math.floor(index/columns)*n,width:n,height:n};
+ }else if(pet.gestures.actions[action]){
+   const {actions,side,columns}=pet.gestures,index=actions[action][sourceSlot];
+   image=pet.gestures.image;
+   crop={x:index%columns*side,y:Math.floor(index/columns)*side,width:side,height:side};
+ }else{
+   image=pet.rest[action];crop={x:0,y:0,width:n,height:n};
+   if(action==='jump'){
+     const ticks=config.jumpTicks, height=Math.floor(n/3);
+     dy=height-Math.floor(4*height*slot*(ticks-slot)/(ticks*ticks));
+   }
+ }
+ dy+=config.commonGround-(isWalking()?pet.groundExclusive:pet.restGroundExclusive);
+ ctx.save();ctx.clearRect(0,0,n,canvas.height);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
  if(el('mirror').checked){ctx.translate(n,0);ctx.scale(-1,1);}
- ctx.drawImage(image,crop.x,crop.y,crop.width,crop.height,0,config.commonGround-(isRest?pet.restGroundExclusive:pet.groundExclusive),original?crop.width*n/pet.sourceCellSize:n,original?crop.height*n/pet.sourceCellSize:n);
+ ctx.drawImage(image,crop.x,crop.y,crop.width,crop.height,0,dy,dw,dh);
  ctx.restore();
 }
-function paint(){if(!ready)return;shownPose=currentPose();for(const pet of pets){draw(el(pet.name),pet,slot);el(pet.name).setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+'：'+actionLabels[action]);if(action==='walk')draw(el(pet.name+'-original'),pet,slot,true);}el('seek').value=slot;el('seek').setAttribute('aria-valuetext','F'+String(slot+1).padStart(2,'0'));el('count').textContent=action==='walk'?'F'+String(slot+1).padStart(2,'0')+' / '+config.frames:actionLabels[action]+' · 復元姿勢';buttons.forEach(({b,n})=>b.setAttribute('aria-current',String(action==='walk'&&n===slot)));}
+function paint(){
+ if(!ready)return;
+ shownPose=currentPose();
+ const label=el('action').selectedOptions[0].textContent;
+ for(const pet of pets){
+   draw(el(pet.name),pet,slot);
+   el(pet.name).setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+'：'+label);
+   if(isWalking())draw(el(pet.name+'-original'),pet,slot,true);
+ }
+ const count=frameCount();
+ const position=isWalking()?'F'+String(slot+1).padStart(2,'0')+' / '+count:(slot*0.05).toFixed(2)+' 秒';
+ el('count').textContent=count===1?label:position;
+ el('seek').value=slot;el('seek').setAttribute('aria-valuetext',position);
+ buttons.forEach(({b,n})=>b.setAttribute('aria-current',String(isWalking()&&n===slot)));
+}
 function tick(t){
  if(!playing)return;
  phase+=Math.min(Math.max(t-last,0),250);last=t;
- if(phase>=frameInterval*2)phase=frameInterval;
  if(phase>=frameInterval){
+  const advances=Math.floor(phase/frameInterval), count=frameCount();
   phase%=frameInterval;
-  if(!el('loop').checked&&slot+1>=config.frames){phase=0;stop();paint();return;}
-  slot=(slot+1)%config.frames;
+  if(!el('loop').checked&&slot+advances>=count){slot=count-1;phase=0;stop();paint();return;}
+  slot=(slot+advances)%count;
  }
  if(currentPose()!==shownPose)paint();
  if(playing)raf=requestAnimationFrame(tick);
 }
-function play(){if(!ready||playing||action!=='walk')return;if(!el('loop').checked&&slot===config.frames-1){slot=0;phase=0;paint();}playing=true;last=performance.now();el('play').textContent='一時停止';el('play').setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);}
-function choose(n){if(!ready||action!=='walk')return;stop();phase=0;slot=n;paint();}
-el('action').onchange=()=>{stop();action=el('action').value;phase=0;const walking=action==='walk';['play','prev','next','seek','loop','speed'].forEach(id=>el(id).disabled=!walking);el('seek').hidden=!walking;el('comparison').hidden=!walking;el('comparison').open=false;for(const pet of pets)el(pet.name+'-frames').style.display=walking?'':'none';el('action-note').textContent=walking?'新しい歩行画像を再生中':'旧版から復元した姿勢 · 静止画';paint();if(walking)play();};
-el('play').onclick=()=>playing?stop():play();el('prev').onclick=()=>choose((slot+config.frames-1)%config.frames);el('next').onclick=()=>choose((slot+1)%config.frames);el('seek').oninput=()=>choose(Number(el('seek').value));el('mirror').onchange=paint;
-el('speed').onchange=()=>{const nextInterval=config.cycleMs[el('speed').value]/config.frames;phase=phase/frameInterval*nextInterval;frameInterval=nextInterval;last=performance.now();};
+function play(){if(!ready||playing||frameCount()===1)return;if(!el('loop').checked&&slot===frameCount()-1){slot=0;phase=0;paint();}playing=true;last=performance.now();el('play').textContent='一時停止';el('play').setAttribute('aria-pressed','true');raf=requestAnimationFrame(tick);}
+function choose(n){if(!ready||frameCount()===1)return;stop();phase=0;slot=(n+frameCount())%frameCount();paint();}
+function walkInterval(){return config.cycleMs[el('speed').value]/config.frames/(action==='run'?2:1);}
+function selectAction(){
+ stop();action=el('action').value;slot=0;phase=0;
+ const walking=isWalking(),count=frameCount();
+ for(const option of el('speed').options){
+   const labels={slow:'ゆっくり',normal:'ふつう',fast:'元気'};
+   const seconds=config.cycleMs[option.value]/(action==='run'?2000:1000);
+   option.textContent=walking?labels[option.value]+' · '+seconds+'秒 / 周':labels[option.value];
+ }
+ frameInterval=walking?walkInterval():50;
+ for(const id of ['play','prev','next','seek','loop'])el(id).disabled=count===1;
+ el('speed').disabled=!walking;el('seek').hidden=count===1;el('seek').max=count-1;
+ el('comparison').hidden=!walking;el('comparison').open=false;
+ for(const pet of pets){
+   el(pet.name+'-frames').style.display=walking?'':'none';
+   el(pet.name).height=config.cellSize+(action==='jump'?Math.floor(config.cellSize/3):0);
+ }
+ paint();play();
+}
+el('action').onchange=selectAction;
+el('play').onclick=()=>playing?stop():play();el('prev').onclick=()=>choose(slot-1);el('next').onclick=()=>choose(slot+1);el('seek').oninput=()=>choose(Number(el('seek').value));el('mirror').onchange=paint;
+el('speed').onchange=()=>{const nextInterval=walkInterval();phase=phase/frameInterval*nextInterval;frameInterval=nextInterval;last=performance.now();};
 el('bg').onchange=()=>document.querySelectorAll('.stage').forEach(stage=>{stage.classList.toggle('checker',el('bg').value==='checker');stage.style.backgroundColor=el('bg').value==='checker'?'#ffffff':el('bg').value;});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
-document.addEventListener('keydown',event=>{if(!ready||action!=='walk'||/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement.tagName))return;if(event.code==='Space'){event.preventDefault();playing?stop():play();}else if(event.code==='ArrowRight'){event.preventDefault();choose((slot+1)%config.frames);}else if(event.code==='ArrowLeft'){event.preventDefault();choose((slot+config.frames-1)%config.frames);}});
-Promise.all(pets.flatMap(p=>[p.sheet,p.original,...(p.cycle?[p.cycle.image]:[]),...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
+document.addEventListener('keydown',event=>{if(!ready||frameCount()===1||/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement.tagName))return;if(event.code==='Space'){event.preventDefault();playing?stop():play();}else if(event.code==='ArrowRight'){event.preventDefault();choose(slot+1);}else if(event.code==='ArrowLeft'){event.preventDefault();choose(slot-1);}});
+Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.gestures.image,...(p.cycle?[p.cycle.image]:[]),...Object.values(p.rest)].map(image=>image.decode()))).then(()=>{
  for(const pet of pets){if(pet.sheet.naturalWidth!==config.cellSize*pet.columns||pet.sheet.naturalHeight!==config.cellSize*pet.rows||pet.original.naturalWidth!==pet.sourceWidth||pet.original.naturalHeight!==pet.sourceHeight||Object.values(pet.rest).some(image=>image.naturalWidth!==config.cellSize||image.naturalHeight!==config.cellSize))throw new Error('Image dimensions do not match');for(const id of [pet.name,pet.name+'-original']){el(id).width=config.cellSize;el(id).height=config.cellSize;}const full=el(pet.name+'-source-sheet');full.src=pet.original.src;full.width=pet.sourceWidth;full.height=pet.sourceHeight;}
  el('seek').max=config.frames-1;
- for(const option of el('speed').options){const labels={slow:'ゆっくり',normal:'ふつう',fast:'元気'};option.textContent=labels[option.value]+' · '+config.cycleMs[option.value]/1000+'秒 / 周';}
  ready=true;
  for(const pet of pets)for(let n=0;n<config.frames;n++){const b=document.createElement('button');b.type='button';b.className='frame';const label='F'+String(n+1).padStart(2,'0');b.setAttribute('aria-label',(pet.name==='yuri'?'ゆりちゃん':'オニャンコポン')+' '+label);const c=document.createElement('canvas');c.width=96;c.height=96;c.getContext('2d').drawImage(pet.sheet,n%pet.columns*config.cellSize,Math.floor(n/pet.columns)*config.cellSize,config.cellSize,config.cellSize,0,0,96,96);b.append(c,document.createTextNode(label));b.onclick=()=>choose(n);el(pet.name+'-frames').appendChild(b);buttons.push({b,n});}
- ['play','prev','next','seek','action'].forEach(id=>el(id).disabled=false);paint();play();
+ el('action').disabled=false;selectAction();
 }).catch(()=>{el('error').textContent='画像を開けませんでした。ファイルをブラウザーで開き直してください。';});
 </script></body></html>

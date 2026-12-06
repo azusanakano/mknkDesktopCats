@@ -6,12 +6,17 @@
 
 int main(void) {
   assert(FRAME_COUNT == 14 && WALK_FRAME_COUNT == 8);
-  const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP, STATE_ALERT};
-  const int restFrames[] = {8, 9, 10, 11, 12, 13};
+  const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP,
+                            STATE_ALERT, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
+  const int restFrames[] = {8, 9, 10, 11, 12, 13, 8, 8, 8, 8, 11};
+  const int restCount = sizeof(restStates) / sizeof(restStates[0]);
+  unsigned int totalChance = 0;
+  for (int i = 0; i < STATE_COUNT; i++) totalChance += pet_actions[i].chance;
+  assert(totalChance == 100u);
   PetBehavior b;
   pet_behavior_init(&b, 42, 120);
   assert(b.state == STATE_WALK && b.ticksRemaining == 120 && b.elapsedTicks == 0);
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < restCount; i++) {
     pet_behavior_begin(&b, restStates[i]);
     unsigned int duration = b.ticksRemaining;
     assert(duration > 0 && !pet_behavior_moves(&b));
@@ -53,22 +58,22 @@ int main(void) {
     PetBehavior first, repeat;
     pet_behavior_init(&first, seed, 1);
     pet_behavior_init(&repeat, seed, 1);
-    int reached[8] = {0}, walkedAfterRest[8] = {0}, pendingRest[8] = {0};
+    int reached[STATE_COUNT] = {0}, walkedAfterRest[STATE_COUNT] = {0}, pendingRest[STATE_COUNT] = {0};
     for (int tick = 0; tick < 200000; tick++) {
-      assert(first.state >= STATE_WALK && first.state <= STATE_RUN);
+      assert(first.state >= STATE_WALK && first.state < STATE_COUNT);
       assert(first.ticksRemaining > 0 && first.ticksRemaining <= 320);
       assert(pet_behavior_frame(&first, tick % 8) >= 0 && pet_behavior_frame(&first, tick % 8) < FRAME_COUNT);
       reached[first.state]++;
       if (!pet_behavior_moves(&first)) pendingRest[first.state] = 1;
       else if (first.state == STATE_WALK) {
-        for (int state = 0; state < 8; state++) { walkedAfterRest[state] += pendingRest[state]; pendingRest[state] = 0; }
+        for (int state = 0; state < STATE_COUNT; state++) { walkedAfterRest[state] += pendingRest[state]; pendingRest[state] = 0; }
       }
       pet_behavior_tick(&first); pet_behavior_tick(&repeat);
       assert(memcmp(&first, &repeat, sizeof(first)) == 0);
     }
-    for (int state = STATE_WALK; state <= STATE_RUN; state++) assert(reached[state] > 0);
-    for (int i = 0; i < 6; i++) assert(walkedAfterRest[restStates[i]] > 0);
+    for (int state = STATE_WALK; state < STATE_COUNT; state++) assert(reached[state] > 0);
+    for (int i = 0; i < restCount; i++) assert(walkedAfterRest[restStates[i]] > 0);
   }
-  puts("behavior: all six restored poses, exact walk mapping, autonomous recovery, sleep-to-stretch, jump bounds and deterministic seeds PASS");
+  puts("behavior: all 13 actions reachable, stationary gesture frames, exact walk mapping, sleep-to-stretch, jump bounds and deterministic seeds PASS");
   return 0;
 }

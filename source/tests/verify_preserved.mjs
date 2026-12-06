@@ -14,9 +14,14 @@ const existingSource=file=>{
   if(file==='tests/reference_test.c') return text.replaceAll(', REFERENCE_STRIDE)', ')');
   return text;
 };
-// Compare the surrounding v1.9.4 code after removing sprite loading/cache,
-// drawing, per-cat stride and the opt-in desktop review window setup.
+// Compare the v1.9.10 baseline outside the gesture renderer, timer and action
+// menu. render_test.c exercises those three paths for both cats.
 const unaffectedMain=existingSource('src/main.c')
+  .replace('#include "gesture_animation.h"\n', '')
+  .replace('  int renderedGesture;\n', '')
+  .replace(/^static void refresh_timer\(void\) \{[\s\S]*?^\}\n/m, '')
+  .replace(/^static int dispatch_pet_action\([\s\S]*?^\}\n/m, '')
+  .replace(/^static HMENU create_actions_menu\([\s\S]*?^\}\n/m, '')
   .replace('    if (reviewWindows) pet->behavior.ticksRemaining = 0x7fffffffu;\n', '')
   .replace(/  WCHAR reviewMode\[2\];\n  int reviewWindows =[\s\S]*?reviewMode\[0\] == \(WCHAR\)'1';\n/, '')
   .replace('    // Review mode exposes the real layered windows to desktop capture tools.\n' +
@@ -32,22 +37,22 @@ const unaffectedMain=existingSource('src/main.c')
   .replace('static BYTE* g_onyankoponExtra[ONYANKOPON_EXTRA_POSES];\n','')
   .replace('  unsigned int stride = pet->id == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;\n', '')
   .replace('reference_step_pixels(&pet->reference, (unsigned int)size, stride)', 'reference_step_pixels(&pet->reference, (unsigned int)size)');
-assert(hash(unaffectedMain)==='6f3e8075b0f8740fbc9ada7ee39dea6c19f44efe11badb1b1db1c8574d552630',
-  'main.c changed outside sprite loading, drawing, per-cat stride or desktop review setup');
+assert(hash(unaffectedMain)==='effa5fabaa1bb95a732939eeec98b5f95e3c39bfbb1ee5a1df0597ccf6117bd1',
+  'main.c changed outside the approved rendering, timer, menu, stride or review setup');
+const behavior=existingSource('src/pet_behavior.h');
+const stableFunctions=['pet_behavior_random','pet_behavior_init','pet_behavior_moves','pet_behavior_jump_offset'];
+const stableBehavior=stableFunctions.map(name =>
+  behavior.match(new RegExp('^static [^\\n]* '+name+'\\([\\s\\S]*?^\\}', 'm'))[0]).join('\n');
+assert(hash(stableBehavior)==='6797ae3b163c3622c7330ae9246391ffc3b2be2589b86be1fc215bc0e39a2f1d',
+  'Random generator, initialization, horizontal movement rule or jump trajectory changed');
 for(const [file,expected] of Object.entries(base192.unchangedRuntimeFiles)) {
-  if(file==='src/main.c') continue;
-  assert(hash(existingSource(file))===expected,`Runtime outside the revised walk changed: ${file}`);
+  if(file==='src/main.c'||file==='src/pet_behavior.h') continue;
+  assert(hash(existingSource(file))===expected,`Preserved runtime file changed: ${file}`);
 }
-// Exclude only the explicitly requested version UI integration. The remaining
-// main.c code and all original motion files must still match v1.9.0 exactly.
-const normalize=s=>s.replace(/v1\.9\.[012]/g,'vVERSION')
-  .replace('#include "version_ui.h"\n','')
-  .replaceAll('(const WCHAR*)APP_TITLE_VERSION_W','W("ゆりちゃん ＆ オニャンコポン  vVERSION")')
-  .replace('  CALL(AppendMenuW)(menu, MF_STRING, ID_VERSION_INFO, W("バージョン情報…"));\n','')
-  .replace('  if (handle_version_info(id)) return;\n','');
-const preservedLogic=Object.entries(baseline.logic).filter(([file])=>file!=='tests/render_test.c'&&file!=='src/main.c');
+const changedFiles=['src/main.c','src/pet_behavior.h','tests/render_test.c','tests/behavior_test.c'];
+const preservedLogic=Object.entries(baseline.logic).filter(([file])=>!changedFiles.includes(file));
 for(const [file,expected] of preservedLogic) {
-  const actual=hash(normalize(existingSource(file)));
+  const actual=hash(existingSource(file));
   assert(actual===expected,`Existing behavior/rendering/import code changed: ${file}`);
 }
 const currentRest=JSON.parse(fs.readFileSync(path.join(project,'build/assets/rest-import.json'),'utf8'));
@@ -56,9 +61,9 @@ for(const [file,expected] of Object.entries(baseline.restPng))
   assert(hash(fs.readFileSync(path.join(project,'build/assets/rest',file)))===expected,`Rest PNG bytes changed: ${file}`);
 const reportPath=path.join(project,'build/reference-validation.json');
 const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
-report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+1,
-  mainCodeChange:'version UI, sprite rendering, Onyankopon stride and opt-in review window setup',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
+report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+2,
+  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
   allRestRgbaAndImportParametersUnchanged:true,walkCycleTimingUnchanged:true,yuriWindowMovementUnchanged:true,
-  behaviorAndSettingsCodeUnchanged:true};
+  settingsCodeUnchanged:true,jumpTrajectoryUnchanged:true};
 fs.writeFileSync(reportPath,JSON.stringify(report,null,2));
 console.log(JSON.stringify(report.preservedFromV190));

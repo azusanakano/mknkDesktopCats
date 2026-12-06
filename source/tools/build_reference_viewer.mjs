@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {SOURCES} from './import_reference.mjs';
+import {buildGesturePreviews} from './build_gesture_preview.mjs';
 const [,,project,output]=process.argv;
 if(!project||!output) throw new Error('usage: build_reference_viewer.mjs <source-dir> <output.html>');
 const artwork=path.join(project,'build/assets');
@@ -12,7 +13,8 @@ const restActions=['sit','sleep','stretch','paw','jump','alert'];
 const walkingFrames=asset.walkingFramesPerCat;
 if(walkingFrames!==8 || asset.framesPerCat!==walkingFrames+restActions.length)
   throw new Error('Expected eight walking frames and six restored poses');
-const data=Object.entries(SOURCES).map(([name,source])=>{
+const gestures=await buildGesturePreviews(project);
+const data=Object.entries(SOURCES).map(([name,source],index)=>{
   const report=reports[name];
   const original=fs.readFileSync(path.join(project,'art_source/reference',source.file));
   if(crypto.createHash('sha256').update(original).digest('hex')!==source.sha256) throw new Error(`Unapproved source: ${name}`);
@@ -29,17 +31,19 @@ const data=Object.entries(SOURCES).map(([name,source])=>{
     posesPerFrame:asset.onyankoponWalkingPoses/walkingFrames,
   }:null;
   return {name,groundExclusive:report.displayGroundExclusive,
-    restGroundExclusive:restReport.displayGroundExclusive,rest,
+    restGroundExclusive:restReport.displayGroundExclusive,rest,gestures:gestures[index],
     sourceWidth:report.sourceWidth,sourceHeight:report.sourceHeight,sourceCellSize:report.sourceCellSize,
     columns:report.columns,rows:report.rows,crops:report.frames.map(frame=>frame.crop),cycle,
     original:'data:image/jpeg;base64,'+original.toString('base64'),
     sheet:'data:image/png;base64,'+fs.readFileSync(path.join(artwork,name+'_walk8.png')).toString('base64')};
 });
 const template=fs.readFileSync(path.join(project,'tools/walk_viewer_template.html'),'utf8');
+const behavior=fs.readFileSync(path.join(project,'src/pet_behavior.h'),'utf8');
+const jumpTicks=Number(behavior.match(/^#define JUMP_TICKS (\d+)u$/m)[1]);
 fs.mkdirSync(path.dirname(output),{recursive:true});
 fs.writeFileSync(output,template.replace('__IMAGE_DATA__',JSON.stringify(data))
   .replaceAll('__APP_VERSION__',asset.version)
   .replace('__VIEWER_CONFIG__',JSON.stringify({cellSize:asset.width,frames:walkingFrames,
-    restActions,cycleMs:asset.cycleMs,
+    restActions,cycleMs:asset.cycleMs,jumpTicks,
     commonGround:Math.max(...data.flatMap(p=>[p.groundExclusive,p.restGroundExclusive]))})));
-console.log('Two-cat offline viewer written: 8 walking frames and 6 restored poses per cat');
+console.log('Two-cat offline viewer written with walking cycles, rest poses and animated gestures');

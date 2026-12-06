@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.9.10",
+  "version": "1.10.0",
   "cats": [
     {
       "name": "yuri",
@@ -526,89 +526,35 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 8517007,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 8545280,
-  "exeSha256": "e1d93783828deea35ec9bef731c3cc3fed78e19cf05a34de156c23985575f39f",
+  "exeBytes": 8551936,
+  "exeSha256": "e62f0e838e3c170f59c74e35d92508c0f10b1edde2a5abe35867b69c9597879a",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "windowsDesktopLaunchTested": true,
+  "windowsDesktopLaunchTested": false,
   "windowsCpuMeasured": false,
   "preservedFromV190": {
     "result": "PASS",
-    "logicFilesChecked": 7,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride and opt-in review window setup",
+    "logicFilesChecked": 6,
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence",
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "walkCycleTimingUnchanged": true,
     "yuriWindowMovementUnchanged": true,
-    "behaviorAndSettingsCodeUnchanged": true
+    "settingsCodeUnchanged": true,
+    "jumpTrajectoryUnchanged": true
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.9.10",
-    "fileVersion": "1.9.10.0",
+    "productVersion": "1.10.0",
+    "fileVersion": "1.10.0.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "current44ImageBundleEmbedded": true,
     "runtimeVersionLabelsPresent": true,
     "windowsExplorerTested": false
-  },
-  "liveVisualReview": {
-    "exe": "source/dist/mknkDesktopCats.exe",
-    "reviewMode": "MKNK_DESKTOP_REVIEW=1",
-    "displaySize": 224,
-    "speed": "normal",
-    "cycleMs": 1200,
-    "yuriAndOnyankoponHindPushOffReviewed": true,
-    "groundContactReviewed": true,
-    "multipleLoopsReviewed": true
-  },
-  "windowsSmoke": {
-    "result": "PASS",
-    "mode": "normal",
-    "exe": "mknkDesktopCats.exe",
-    "samplesAfterInitialPlacement": 87,
-    "startX": 442,
-    "endX": 137,
-    "fixedY": 290,
-    "width": 224
-  },
-  "onyankoponForelegs": {
-    "elbowFlexionMaxDegrees": 37.31594529428856,
-    "maximumBendRegressionTested": true,
-    "forelegWidthRegressionTested": true,
-    "flatSoleDriftMaxPxAt425": 0.9,
-    "poses": 24
-  },
-  "onyankoponBodyMotion": {
-    "shoulderTravelPxAt224": 4.216470588235294,
-    "maximumShoulderStepPxAt425": 2,
-    "loopBoundaryShoulderStepPxAt425": 2,
-    "shoulderHipAndHeadMotionRecorded": true,
-    "torsoTravelRemovedFromBellyDepthCheck": true,
-    "bodyMotionAndLoopRegressionTested": true
-  },
-  "onyankoponHindPushOff": {
-    "visualReference": "Yuri F08, F01, F02",
-    "legOrder": [
-      "far hind",
-      "near hind"
-    ],
-    "toeOffReachBehindHipPxAt425": [
-      82.95833333333334,
-      66.95833333333334
-    ],
-    "v199ToeOffReachBehindHipPxAt425": [
-      70.0046875,
-      54.0046875
-    ],
-    "additionalToeOffReachPxAt224": [
-      6.827333333333337,
-      6.827333333333337
-    ],
-    "toeOffExtensionRegressionTested": true
   }
 }

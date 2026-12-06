@@ -2,6 +2,7 @@
 #include "walk_animation.h"
 #include "reference_walk.h"
 #include "pet_behavior.h"
+#include "gesture_animation.h"
 #include "onyankopon_walk.h"
 
 #define W(x) ((const WCHAR*)L##x)
@@ -28,6 +29,7 @@ typedef struct Pet {
   BYTE* frameCache;
   int rendered;
   int renderedFrame;
+  int renderedGesture;
   int renderedDirection;
   int renderedHearts;
   int renderedX;
@@ -378,7 +380,7 @@ static void draw_heart(Pet* pet, int centerX, int topY, int scale, BYTE red, BYT
 }
 
 static void render_pet(Pet* pet) {
-  int size, frame, hearts, sameContent;
+  int size, frame, pose, hearts, sameContent;
   POINT destination;
   POINT sourcePoint = {0, 0};
   SIZE windowSize;
@@ -395,8 +397,10 @@ static void render_pet(Pet* pet) {
   }
   destination.x = pet->x;
   destination.y = pet->y;
+  pose = gesture_pose(pet->behavior.state, pet->behavior.elapsedTicks);
   hearts = pet->loveTicks > 0 ? 1 : 0;
   sameContent = pet->rendered && pet->renderedFrame == frame &&
+                pet->renderedGesture == pose &&
                 pet->renderedDirection == pet->direction && pet->renderedHearts == hearts;
   if (sameContent) {
     if (pet->renderedX == destination.x && pet->renderedY == destination.y) return;
@@ -409,7 +413,10 @@ static void render_pet(Pet* pet) {
     } else pet->rendered = 0;
     return;
   }
-  if (pet->frameCache) {
+  if (pose) {
+    gesture_render(pet->pixels, frame_pixels(pet->id, frame), size,
+                   pet->direction, pet->id, pose);
+  } else if (pet->frameCache) {
     SIZE_T frameBytes = (SIZE_T)size * size * 4u;
     int index = frame + (pet->direction < 0 ? frame_count_for_pet(pet->id) : 0);
     mem_copy(pet->pixels, pet->frameCache + index * frameBytes, frameBytes);
@@ -426,6 +433,7 @@ static void render_pet(Pet* pet) {
                                            pet->memdc, &sourcePoint, 0, &blend, ULW_ALPHA) != 0;
   if (pet->rendered) {
     pet->renderedFrame = frame;
+    pet->renderedGesture = pose;
     pet->renderedDirection = pet->direction;
     pet->renderedHearts = hearts;
     pet->renderedX = destination.x;
@@ -637,9 +645,14 @@ static void refresh_timer(void) {
   if (!g_fullscreenHidden && !g_settings.paused) {
     for (int i = 0; i < PET_COUNT; i++) {
       Pet* pet = &g_pets[i];
-      if (pet->visible && !pet->dragging &&
-          (pet_behavior_moves(&pet->behavior) || pet->behavior.state == STATE_JUMP))
+      if (!pet->visible || pet->dragging) continue;
+      int state = pet->behavior.state;
+      if (pet_behavior_moves(&pet->behavior) || state == STATE_JUMP) {
         wanted = TIMER_MS;
+        break;
+      }
+      if (state == STATE_SIT || state == STATE_PAW || state >= STATE_TILT)
+        wanted = SIMULATION_MS;
     }
   }
   if (g_controller && wanted != g_timerMs &&
@@ -733,11 +746,11 @@ static void apply_pet_action(int petId, int state) {
 }
 
 static int dispatch_pet_action(UINT id) {
-  if (id >= ID_YURI_ACTION_BASE && id <= ID_YURI_ACTION_BASE + STATE_RUN) {
+  if (id >= ID_YURI_ACTION_BASE && id < ID_YURI_ACTION_BASE + STATE_COUNT) {
     apply_pet_action(0, (int)id - ID_YURI_ACTION_BASE);
     return 1;
   }
-  if (id >= ID_ONY_ACTION_BASE && id <= ID_ONY_ACTION_BASE + STATE_RUN) {
+  if (id >= ID_ONY_ACTION_BASE && id < ID_ONY_ACTION_BASE + STATE_COUNT) {
     apply_pet_action(1, (int)id - ID_ONY_ACTION_BASE);
     return 1;
   }
@@ -749,17 +762,19 @@ static void append_checked_item(HMENU menu, UINT id, const WCHAR* label, int che
 }
 
 static HMENU create_actions_menu(int petId, UINT base) {
+  static const WCHAR* const labels[STATE_COUNT] = {
+    [STATE_WALK] = W("歩く"), [STATE_SIT] = W("座る（まばたき）"),
+    [STATE_SLEEP] = W("眠る"), [STATE_STRETCH] = W("伸びをする"),
+    [STATE_PAW] = W("前足を振る"), [STATE_JUMP] = W("ジャンプする"),
+    [STATE_ALERT] = W("こちらを見る"), [STATE_RUN] = W("走る"),
+    [STATE_TILT] = W("首をかしげる"), [STATE_BOW] = W("しょんぼりする"),
+    [STATE_LOOK] = W("あたりを見回す"), [STATE_REVIEW] = W("手元を確かめる"),
+    [STATE_TYPE] = W("パソコンを打つ")
+  };
   HMENU menu = CALL(CreatePopupMenu)();
   if (!menu) return menu;
-  int state = g_pets[petId].behavior.state;
-  append_checked_item(menu, base + STATE_WALK, W("歩く"), state == STATE_WALK);
-  append_checked_item(menu, base + STATE_SIT, W("座る"), state == STATE_SIT);
-  append_checked_item(menu, base + STATE_SLEEP, W("眠る"), state == STATE_SLEEP);
-  append_checked_item(menu, base + STATE_STRETCH, W("伸びをする"), state == STATE_STRETCH);
-  append_checked_item(menu, base + STATE_PAW, W("前足を上げる"), state == STATE_PAW);
-  append_checked_item(menu, base + STATE_JUMP, W("ジャンプする"), state == STATE_JUMP);
-  append_checked_item(menu, base + STATE_ALERT, W("こちらを見る"), state == STATE_ALERT);
-  append_checked_item(menu, base + STATE_RUN, W("走る"), state == STATE_RUN);
+  for (int state = STATE_WALK; state < STATE_COUNT; state++)
+    append_checked_item(menu, base + state, labels[state], g_pets[petId].behavior.state == state);
   return menu;
 }
 

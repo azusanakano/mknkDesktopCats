@@ -58,6 +58,19 @@ void* __imp_DeleteDC = delete_dc;
 void* __imp_CreateDIBSection = create_dib;
 void* __imp_UpdateLayeredWindow = update_window;
 
+static UINT actionBase;
+static int menuItems, checkedState;
+static HMENU MSABI create_menu(void) { menuItems = 0; return (HMENU)1; }
+static BOOL MSABI append_action(HMENU menu, UINT flags, UINT_PTR id, const WCHAR* label) {
+  assert(menu == (HMENU)1 && label && *label);
+  assert(id == actionBase + menuItems);
+  assert((flags & MF_CHECKED) == (menuItems == checkedState ? MF_CHECKED : 0));
+  menuItems++;
+  return TRUE;
+}
+void* __imp_CreatePopupMenu = create_menu;
+void* __imp_AppendMenuW = append_action;
+
 static RECT lastMonitorRect;
 static HMONITOR MSABI monitor_from_rect(const RECT* rect, DWORD flags) {
   (void)flags; lastMonitorRect = *rect; return (HMONITOR)1;
@@ -183,13 +196,16 @@ int main(void) {
   }
   /* Resting never advances the walking clock or drifts horizontally; pause,
      hide/fullscreen and dragging freeze BOTH state duration and gait phase. */
-  const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP, STATE_ALERT};
-  for (int i = 0; i < 6; i++) {
+  const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP,
+                            STATE_ALERT, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
+  const int restFrames[] = {FRAME_SIT, FRAME_SLEEP, FRAME_STRETCH, FRAME_PAW, FRAME_JUMP,
+                            FRAME_ALERT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_PAW};
+  for (unsigned int i = 0; i < sizeof(restStates) / sizeof(restStates[0]); i++) {
     begin_pet_state(&pet, restStates[i]);
     int restX = pet.x, baseline = pet.baseY;
     ReferenceWalk restClock = pet.reference;
     int restFrame = pet.frame;
-    assert(restFrame == 8 + i);
+    assert(restFrame == restFrames[i]);
     for (int tick = 0; tick < 12; tick++) {
       update_pet(&pet); update_reference_walk(&pet, 200); render_pet(&pet);
       assert(pet.x == restX && pet.baseY == baseline && pet.frame == restFrame);
@@ -223,6 +239,36 @@ int main(void) {
     assert(pet.reference.slot == (restClock.slot + 1) % 8);
     assert(pet.frame == pet.reference.slot && pet.x != restX);
   }
+  /* Gesture phases share a base sprite. Ensure the compositor receives each
+     change exactly once, and that the low-memory rendering path matches. */
+  const int gestures[] = {STATE_SIT, STATE_PAW, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
+  size_t imageBytes = (size_t)pet.surfaceSize * pet.surfaceSize * 4;
+  BYTE* savedPixels = malloc(imageBytes);
+  assert(savedPixels);
+  for (unsigned int i = 0; i < sizeof(gestures) / sizeof(gestures[0]); i++) {
+    begin_pet_state(&pet, gestures[i]);
+    render_pet(&pet);
+    int changes = 0;
+    while (pet.behavior.ticksRemaining > 1u) {
+      int oldPose = pet.renderedGesture, oldUploads = uploads;
+      update_pet(&pet);
+      int pose = gesture_pose(pet.behavior.state, pet.behavior.elapsedTicks);
+      if (pose != oldPose && !changes) memcpy(savedPixels, pet.pixels, imageBytes);
+      render_pet(&pet);
+      assert(pet.renderedGesture == pose && uploads == oldUploads + (pose != oldPose));
+      if (pose != oldPose && !changes && memcmp(savedPixels, pet.pixels, imageBytes)) {
+        BYTE* cache = pet.frameCache;
+        memcpy(savedPixels, pet.pixels, imageBytes);
+        pet.frameCache = NULL; pet.rendered = 0;
+        render_pet(&pet);
+        assert(memcmp(savedPixels, pet.pixels, imageBytes) == 0);
+        pet.frameCache = cache;
+        changes++;
+      }
+    }
+    assert(changes);
+  }
+  free(savedPixels);
   /* Autonomous sleep completes, stretches, then eventually resumes walking. */
   begin_pet_state(&pet, STATE_SLEEP);
   unsigned int sleeping = pet.behavior.ticksRemaining;
@@ -273,19 +319,21 @@ int main(void) {
     pet_behavior_init(&g_pets[cat].behavior, cat + 55, 120);
   }
   const UINT actionMenus[] = {ID_YURI_ACTION_BASE, ID_ONY_ACTION_BASE};
-  for (int cat = 0; cat < PET_COUNT; cat++) for (int state = STATE_WALK; state <= STATE_RUN; state++) {
+  for (int cat = 0; cat < PET_COUNT; cat++) for (int state = STATE_WALK; state < STATE_COUNT; state++) {
     PetBehavior other = g_pets[1-cat].behavior;
     ReferenceWalk clock = g_pets[cat].reference;
     assert(dispatch_pet_action(actionMenus[cat] + state));
     assert(g_pets[cat].behavior.state == state);
+    actionBase = actionMenus[cat]; checkedState = state;
+    assert(create_actions_menu(cat, actionBase) && menuItems == STATE_COUNT);
     assert(g_pets[cat].frame == pet_behavior_frame(&g_pets[cat].behavior, clock.slot));
     assert(memcmp(&g_pets[cat].reference, &clock, sizeof(clock)) == 0);
     assert(memcmp(&g_pets[1-cat].behavior, &other, sizeof(other)) == 0);
     assert(g_interactionCooldown > 0);
   }
   assert(!dispatch_pet_action(ID_PAUSE));
-  assert(!dispatch_pet_action(ID_YURI_ACTION_BASE + STATE_RUN + 1));
-  assert(!dispatch_pet_action(ID_ONY_ACTION_BASE + STATE_RUN + 1));
+  assert(!dispatch_pet_action(ID_YURI_ACTION_BASE + STATE_COUNT));
+  assert(!dispatch_pet_action(ID_ONY_ACTION_BASE + STATE_COUNT));
   /* Meeting restores alert poses/hearts, but a sleeping cat is undisturbed. */
   begin_pet_state(&g_pets[0], STATE_SLEEP); begin_pet_state(&g_pets[1], STATE_WALK);
   g_interactionCooldown = 0; maybe_start_interaction();
@@ -303,16 +351,18 @@ int main(void) {
   refresh_timer(); assert(requestedTimer == 200 && timerChanges == 1);
   for (int i = 0; i < 20; i++) refresh_timer();
   assert(timerChanges == 1);
-  for (int state = STATE_WALK; state <= STATE_RUN; state++) {
+  for (int state = STATE_WALK; state < STATE_COUNT; state++) {
     begin_pet_state(&g_pets[0], state); refresh_timer();
-    UINT expected = state == STATE_WALK || state == STATE_RUN || state == STATE_JUMP ? TIMER_MS : 200;
+    UINT expected = state == STATE_WALK || state == STATE_RUN || state == STATE_JUMP ? TIMER_MS :
+                    state == STATE_SLEEP || state == STATE_STRETCH || state == STATE_ALERT ? 200 : SIMULATION_MS;
     assert(requestedTimer == expected);
   }
   g_settings.paused = 1; refresh_timer(); assert(requestedTimer == 200);
   g_settings.paused = 0; g_fullscreenHidden = 1; refresh_timer(); assert(requestedTimer == 200);
   g_fullscreenHidden = 0; g_pets[0].dragging = 1; refresh_timer(); assert(requestedTimer == 200);
   g_pets[0].dragging = 0; g_pets[0].visible = 0; refresh_timer(); assert(requestedTimer == 200);
-  g_pets[0].visible = 1; refresh_timer(); assert(requestedTimer == TIMER_MS);
+  g_pets[0].visible = 1; refresh_timer(); assert(requestedTimer == SIMULATION_MS);
+  begin_pet_state(&g_pets[1], STATE_WALK); refresh_timer(); assert(requestedTimer == TIMER_MS);
   puts("renderer: both cats; all sizes/directions, 44 cached poses, subposes, move-only updates, hearts, pause/hide/drag clocks, stationary rest, sleep/stretch/walk recovery, action menus, encounters, adaptive idle timer PASS");
   return 0;
 }
