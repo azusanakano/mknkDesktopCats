@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate native version labels and a linkable AMD64 VERSIONINFO resource.
+"""Generate native version labels and an AMD64 resource object for the app.
 
 VERSION owns the app version; no Windows SDK or resource compiler is needed.
 PE/COFF and VERSIONINFO layouts follow the Microsoft specifications:
@@ -54,28 +54,68 @@ string_info = block('StringFileInfo', children=[block('041104B0', children=[
 var_info = block('VarFileInfo', children=[block('Translation', struct.pack('<HH', 0x0411, 1200), kind=0)])
 version_info = block('VS_VERSION_INFO', fixed, kind=0, children=[string_info, var_info])
 
-# Three resource directories: RT_VERSION (16) -> ID 1 -> Japanese (0x0411).
-# Leaf data entry at 72, payload at 88. DataRVA receives an ADDR32NB relocation.
-directory = struct.pack('<IIHHHH', 0, 0, 0, 0, 0, 1)
-resource = (directory + struct.pack('<II', 16, 0x80000018)
-            + directory + struct.pack('<II', 1, 0x80000030)
-            + directory + struct.pack('<II', 0x0411, 72)
-            + struct.pack('<IIII', 88, len(version_info), 1200, 0)
-            + version_info)
+ico = (project / 'art_source/icon/mknkDesktopCats.ico').read_bytes()
+reserved, kind, count = struct.unpack_from('<3H', ico)
+if (reserved, kind) != (0, 1) or not count or len(ico) < 6 + count * 16:
+    raise ValueError('Invalid application ICO directory')
+icon_group_id = 1
+icon_group = bytearray(ico[:6])
+icon_images = {}
+for index in range(count):
+    entry = 6 + index * 16
+    size, offset = struct.unpack_from('<II', ico, entry + 8)
+    if not size or offset < 6 + count * 16 or offset + size > len(ico):
+        raise ValueError(f'Invalid ICO image at index {index}')
+    image_id = index + 1
+    # A group entry replaces the ICO file offset with an RT_ICON integer ID.
+    icon_group.extend(ico[entry:entry+12] + struct.pack('<H', image_id))
+    icon_images[image_id] = {0: (ico[offset:offset+size], 0)}
+
+# Numeric resource tree: type -> resource ID -> language -> (payload, code page).
+tree = {3: icon_images, 14: {icon_group_id: {0: (icon_group, 0)}},
+        16: {1: {0x0411: (version_info, 1200)}}}
+resource = bytearray()
+leaves = []
+
+def write_directory(entries):
+    start = len(resource)
+    resource.extend(struct.pack('<IIHHHH', 0, 0, 0, 0, 0, len(entries)))
+    resource.extend(bytes(8 * len(entries)))
+    for slot, (ident, child) in enumerate(sorted(entries.items())):
+        at = start + 16 + 8 * slot
+        struct.pack_into('<I', resource, at, ident)
+        if isinstance(child, dict):
+            target = write_directory(child)
+            struct.pack_into('<I', resource, at + 4, target | 0x80000000)
+        else:
+            leaves.append((at + 4, child))
+    return start
+
+write_directory(tree)
+payload_start = len(resource) + 16 * len(leaves)
+payloads = bytearray()
+relocations = bytearray()
+for pointer, (payload, code_page) in leaves:
+    entry = len(resource)
+    struct.pack_into('<I', resource, pointer, entry)
+    resource.extend(struct.pack('<4I', payload_start + len(payloads), len(payload), code_page, 0))
+    relocations.extend(struct.pack('<IIH', entry, 0, 0x0003))  # IMAGE_REL_AMD64_ADDR32NB
+    payloads.extend(align(payload))
+resource.extend(payloads)
 raw_offset = 20 + 40
 relocation_offset = raw_offset + len(resource)
-symbol_offset = relocation_offset + 10
+symbol_offset = relocation_offset + len(relocations)
 coff_header = struct.pack('<HHIIIHH', 0x8664, 1, 0, symbol_offset, 1, 0, 0)
 section = struct.pack('<8sIIIIIIHHI', b'.rsrc\0\0\0', 0, 0, len(resource), raw_offset,
-                      relocation_offset, 0, 1, 0, 0x40300040)
-relocation = struct.pack('<IIH', 72, 0, 0x0003)  # IMAGE_REL_AMD64_ADDR32NB
+                      relocation_offset, 0, len(leaves), 0, 0x40300040)
 symbol = struct.pack('<8sIhHBB', b'.rsrc\0\0\0', 0, 1, 0, 3, 0)
 output = project / 'build' / 'version_resource.o'
 output.parent.mkdir(parents=True, exist_ok=True)
-output.write_bytes(coff_header + section + resource + relocation + symbol + struct.pack('<I', 4))
+output.write_bytes(coff_header + section + resource + relocations + symbol + struct.pack('<I', 4))
 
 header = ('/* Generated from VERSION by tools/build_version.py. */\n'
           '#ifndef MKNK_APP_VERSION_H\n#define MKNK_APP_VERSION_H\n'
+          f'#define APP_ICON_RESOURCE ((const WCHAR*)(ULONG_PTR){icon_group_id}u)\n'
           f'#define APP_VERSION_TEXT_W L"{version}"\n'
           f'#define APP_TITLE_VERSION_W L"{title}  v{version}"\n'
           f'#define APP_ABOUT_TEXT_W L"{title}\\nバージョン: {version}\\nWindows x64\\n\\n{company}"\n'

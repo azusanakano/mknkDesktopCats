@@ -29,19 +29,45 @@ def locate(rva):
             return raw + rva - start
     raise AssertionError('Resource RVA is outside the mapped sections')
 
-base = locate(resource_rva)
-node = 0
-for level, expected in enumerate((16, 1, 0x0411)):
-    at = base + node
-    assert (u16(at + 12), u16(at + 14)) == (0, 1)
-    ident, target = struct.unpack_from('<II', data, at + 16)
-    assert ident == expected
-    assert bool(target & 0x80000000) == (level < 2)
-    node = target & 0x7FFFFFFF
-payload_rva, payload_size, code_page, reserved = struct.unpack_from('<4I', data, base + node)
-assert code_page == 1200 and reserved == 0
-payload_start = locate(payload_rva)
-assert base <= payload_start and payload_start + payload_size <= base + resource_size
+def resource(kind, ident, language, code_page):
+    base = locate(resource_rva)
+    node = 0
+    for level, wanted in enumerate((kind, ident, language)):
+        assert node + 16 <= resource_size
+        at = base + node
+        named, count = struct.unpack_from('<HH', data, at + 12)
+        assert named == 0 and node + 16 + count * 8 <= resource_size
+        entries = dict(struct.iter_unpack('<II', data[at+16:at+16+count*8]))
+        assert len(entries) == count and wanted in entries, (kind, ident, language)
+        target = entries[wanted]
+        assert bool(target & 0x80000000) == (level < 2)
+        node = target & 0x7FFFFFFF
+    assert node + 16 <= resource_size
+    rva, size, page, reserved = struct.unpack_from('<4I', data, base + node)
+    assert page == code_page and reserved == 0 and size > 0
+    assert resource_rva <= rva and rva + size <= resource_rva + resource_size
+    return locate(rva), size
+
+# Compare the shell's icon group and each referenced image with the standalone ICO.
+ico = (project / 'art_source/icon/mknkDesktopCats.ico').read_bytes()
+group_at, group_size = resource(14, 1, 0, 0)
+icons = data[group_at:group_at+group_size]
+assert ico[:6] == icons[:6]
+reserved, icon_type, count = struct.unpack_from('<3H', icons)
+assert (reserved, icon_type) == (0, 1) and len(icons) == 6 + 14 * count
+icon_sizes = []
+for index in range(count):
+    entry, group_entry = 6 + 16 * index, 6 + 14 * index
+    assert ico[entry:entry+12] == icons[group_entry:group_entry+12]
+    width, height, _, _, planes, bits, length, offset = struct.unpack_from('<4B2H2I', ico, entry)
+    assert width == height and planes == 1 and bits == 32
+    target_id = struct.unpack_from('<H', icons, group_entry+12)[0]
+    at, size = resource(3, target_id, 0, 0)
+    assert size == length and data[at:at+size] == ico[offset:offset+length]
+    icon_sizes.append(width or 256)
+assert sorted(icon_sizes) == [16, 20, 24, 32, 40, 48, 64, 128, 256]
+
+payload_start, payload_size = resource(16, 1, 0x0411, 1200)
 
 def parse(at, limit):
     length, value_length, kind = struct.unpack_from('<HHH', data, at)
@@ -91,6 +117,7 @@ assert blob in data
 result = {'result': 'PASS', 'productVersion': version, 'fileVersion': strings['FileVersion'],
           'resourceLanguage': 'Japanese/Unicode', 'resourceRvaValid': True,
           'current76ImageBundleEmbedded': True, 'runtimeVersionLabelsPresent': True,
+          'embeddedIconSizesVerified': icon_sizes,
           'windowsExplorerTested': False}
 report_path = project / 'build/reference-validation.json'
 report = json.loads(report_path.read_text())

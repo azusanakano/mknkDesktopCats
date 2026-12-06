@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.11.1",
+  "version": "1.11.3",
   "cats": [
     {
       "name": "yuri",
@@ -528,20 +528,20 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 14500793,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 14535680,
-  "exeSha256": "aa585a56b8f6717dfd9a263003cc5f8706286b45e3ad8441478a2c7f4ef32212",
+  "exeBytes": 14544384,
+  "exeSha256": "b3ca929b81a2feed38c123d8dc66c57c874ae7b01a67a5e642e2f06d295f3ec2",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "windowsDesktopLaunchTested": true,
+  "windowsDesktopLaunchTested": false,
   "windowsCpuMeasured": false,
   "preservedFromV190": {
     "result": "PASS",
     "logicFilesChecked": 6,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride",
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon",
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "ordinaryWalkClockUnchanged": true,
@@ -551,30 +551,54 @@
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.11.1",
-    "fileVersion": "1.11.1.0",
+    "productVersion": "1.11.3",
+    "fileVersion": "1.11.3.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "current76ImageBundleEmbedded": true,
     "runtimeVersionLabelsPresent": true,
+    "embeddedIconSizesVerified": [
+      16,
+      20,
+      24,
+      32,
+      40,
+      48,
+      64,
+      128,
+      256
+    ],
     "windowsExplorerTested": false
   },
-  "windowsRunCapture": {
-    "productVersion": "1.11.1",
-    "speed": "fast",
-    "displaySize": 224,
-    "cats": {
-      "yuri": {
-        "direction": "right",
-        "matchedFrames": 16,
-        "capturedTravelPixels": 406
-      },
-      "onyankopon": {
-        "direction": "left",
-        "matchedFrames": 16,
-        "capturedTravelPixels": 413
-      }
-    },
-    "exitCode": 0
+  "windowsShellIcons": {
+    "exeSha256": "b3ca929b81a2feed38c123d8dc66c57c874ae7b01a67a5e642e2f06d295f3ec2",
+    "resourceImagesPixelMatched": [
+      16,
+      20,
+      24,
+      32,
+      40,
+      48,
+      64,
+      128,
+      256
+    ],
+    "explorerShellPixelsMatched": {
+      "small": 16,
+      "large": 32
+    }
+  },
+  "windowsDialogIcon": {
+    "dialog": "already running",
+    "size": 32,
+    "differentPixels": 0,
+    "exitCode": 0,
+    "exeSha256": "b3ca929b81a2feed38c123d8dc66c57c874ae7b01a67a5e642e2f06d295f3ec2"
+  },
+  "appIcon": {
+    "masterPngSha256": "b60cf8b22b598f322f7f05522e823a858d5ba71176cd64a5e2040326b9a4c045",
+    "icoSha256": "924b3012ba85973478b521555040d37798d2118dffe9b3ea737c954921bd7dc9",
+    "allSizesMatchWholeMaster": true,
+    "offlineFaviconMatchesIco": true
   }
 }

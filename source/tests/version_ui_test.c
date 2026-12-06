@@ -5,21 +5,23 @@
 #include "../src/main.c"
 
 static int calls;
-static int MSABI message_box(HWND owner, const WCHAR* body, const WCHAR* title, UINT flags) {
-  assert(owner == g_controller);
-  assert(memcmp(body, APP_ABOUT_TEXT_W, sizeof(APP_ABOUT_TEXT_W)) == 0);
-  assert(memcmp(title, L"バージョン情報", sizeof(L"バージョン情報")) == 0);
-  assert(flags == 0x40u);
+static int MSABI message_box(const MSGBOXPARAMSW* params) {
+  assert(params->cbSize == sizeof(*params) && params->hwndOwner == g_controller);
+  assert(memcmp(params->lpszText, APP_ABOUT_TEXT_W, sizeof(APP_ABOUT_TEXT_W)) == 0);
+  assert(memcmp(params->lpszCaption, L"バージョン情報", sizeof(L"バージョン情報")) == 0);
+  assert(params->dwStyle == MB_USERICON && params->lpszIcon == APP_ICON_RESOURCE);
+  assert(params->hInstance == g_instance);
   calls++;
   return 1;
 }
-void* __imp_MessageBoxW = message_box;
+void* __imp_MessageBoxIndirectW = message_box;
 
 int main(void) {
   Settings settings = g_settings;
   Pet pets[PET_COUNT];
   memcpy(pets, g_pets, sizeof(pets));
   g_controller = (HWND)1;
+  g_instance = (HINSTANCE)2;
   assert(!handle_version_info(ID_EXIT));
   assert(!handle_version_info(ID_PAUSE));
   assert(!handle_version_info(ID_YURI_ACTION_BASE + STATE_SLEEP));
@@ -29,6 +31,6 @@ int main(void) {
   assert(calls == 1);
   assert(memcmp(&settings, &g_settings, sizeof(settings)) == 0);
   assert(memcmp(pets, g_pets, sizeof(pets)) == 0);
-  puts("version UI: About dispatch, version text, owner, information flag, and no state changes PASS");
+  puts("version UI: About dispatch, version text, owner, embedded app icon, and no state changes PASS");
   return 0;
 }

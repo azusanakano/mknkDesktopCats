@@ -21,10 +21,10 @@ const imports = {
     'TranslateMessage', 'DispatchMessageW', 'SetTimer', 'KillTimer',
     'UpdateLayeredWindow', 'GetDC', 'ReleaseDC', 'SetWindowPos',
     'GetSystemMetrics', 'GetCursorPos', 'SetCapture', 'ReleaseCapture',
-    'LoadIconW', 'LoadCursorW', 'CreatePopupMenu', 'AppendMenuW',
+    'LoadIconW', 'LoadImageW', 'DestroyIcon', 'LoadCursorW', 'CreatePopupMenu', 'AppendMenuW',
     'TrackPopupMenu', 'DestroyMenu', 'GetWindowRect', 'MonitorFromWindow', 'MonitorFromRect',
     'GetMonitorInfoW', 'GetForegroundWindow', 'GetShellWindow', 'GetDesktopWindow',
-    'IsWindowVisible', 'MessageBoxW',
+    'IsWindowVisible', 'MessageBoxIndirectW',
     'SetProcessDPIAware', 'GetWindowLongPtrW', 'SetWindowLongPtrW',
     'SetForegroundWindow', 'PostMessageW'
   ],

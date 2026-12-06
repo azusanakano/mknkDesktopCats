@@ -65,6 +65,12 @@ typedef struct {
   union { UINT uTimeout; UINT uVersion; } DUMMYUNIONNAME;
   WCHAR szInfoTitle[64]; DWORD dwInfoFlags; GUID guidItem; HICON hBalloonIcon;
 } NOTIFYICONDATAW;
+struct tagHELPINFO;
+typedef struct {
+  UINT cbSize; HWND hwndOwner; HINSTANCE hInstance; const WCHAR* lpszText; const WCHAR* lpszCaption;
+  DWORD dwStyle; const WCHAR* lpszIcon; ULONG_PTR dwContextHelpId;
+  void (MSABI *lpfnMsgBoxCallback)(struct tagHELPINFO*); DWORD dwLanguageId;
+} MSGBOXPARAMSW;
 
 #define TRUE 1
 #define FALSE 0
@@ -115,6 +121,8 @@ typedef struct {
 #define DIB_RGB_COLORS 0u
 #define BI_RGB 0u
 
+#define SM_CXSMICON 49
+#define SM_CYSMICON 50
 #define SM_XVIRTUALSCREEN 76
 #define SM_YVIRTUALSCREEN 77
 #define SM_CXVIRTUALSCREEN 78
@@ -134,7 +142,8 @@ typedef struct {
 #define NIF_ICON 0x00000002u
 #define NIF_TIP 0x00000004u
 
-#define IDI_APPLICATION ((const WCHAR*)(ULONG_PTR)32512u)
+#define IMAGE_ICON 1u
+#define MB_USERICON 0x00000080u
 #define IDC_ARROW ((const WCHAR*)(ULONG_PTR)32512u)
 
 #define HEAP_ZERO_MEMORY 0x00000008u
@@ -188,6 +197,8 @@ DECL_IMPORT(BOOL, GetCursorPos, (POINT*));
 DECL_IMPORT(HWND, SetCapture, (HWND));
 DECL_IMPORT(BOOL, ReleaseCapture, (void));
 DECL_IMPORT(HICON, LoadIconW, (HINSTANCE, const WCHAR*));
+DECL_IMPORT(HANDLE, LoadImageW, (HINSTANCE, const WCHAR*, UINT, int, int, UINT));
+DECL_IMPORT(BOOL, DestroyIcon, (HICON));
 DECL_IMPORT(HCURSOR, LoadCursorW, (HINSTANCE, const WCHAR*));
 DECL_IMPORT(HMENU, CreatePopupMenu, (void));
 DECL_IMPORT(BOOL, AppendMenuW, (HMENU, UINT, UINT_PTR, const WCHAR*));
@@ -201,7 +212,7 @@ DECL_IMPORT(HWND, GetForegroundWindow, (void));
 DECL_IMPORT(HWND, GetShellWindow, (void));
 DECL_IMPORT(HWND, GetDesktopWindow, (void));
 DECL_IMPORT(BOOL, IsWindowVisible, (HWND));
-DECL_IMPORT(int, MessageBoxW, (HWND, const WCHAR*, const WCHAR*, UINT));
+DECL_IMPORT(int, MessageBoxIndirectW, (const MSGBOXPARAMSW*));
 DECL_IMPORT(BOOL, SetProcessDPIAware, (void));
 DECL_IMPORT(LONG_PTR, GetWindowLongPtrW, (HWND, int));
 DECL_IMPORT(LONG_PTR, SetWindowLongPtrW, (HWND, int, LONG_PTR));

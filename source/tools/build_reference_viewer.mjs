@@ -45,6 +45,7 @@ const behavior=fs.readFileSync(path.join(project,'src/pet_behavior.h'),'utf8');
 const jumpTicks=Number(behavior.match(/^#define JUMP_TICKS (\d+)u$/m)[1]);
 fs.mkdirSync(path.dirname(output),{recursive:true});
 fs.writeFileSync(output,template.replace('__IMAGE_DATA__',JSON.stringify(data))
+  .replace('__APP_ICON__',fs.readFileSync(path.join(project,'art_source/icon/mknkDesktopCats.ico')).toString('base64'))
   .replaceAll('__APP_VERSION__',asset.version)
   .replace('__VIEWER_CONFIG__',JSON.stringify({cellSize:asset.width,frames:walkingFrames,
     restActions,cycleMs:asset.cycleMs,jumpTicks,runFrames:asset.runPosesPerCat,runColumns:asset.runCycleColumns,

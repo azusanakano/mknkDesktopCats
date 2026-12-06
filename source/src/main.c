@@ -73,6 +73,7 @@ static HWND g_controller;
 static HANDLE g_singleInstance;
 static HANDLE g_heap;
 static NOTIFYICONDATAW g_tray;
+static HICON g_smallIcon;
 static int g_trayAdded;
 static Settings g_settings;
 static WCHAR g_settingsPath[640];
@@ -887,7 +888,7 @@ static void handle_menu(UINT id) {
     case ID_SPEED_FAST: g_settings.speedIndex = 2; break;
     case ID_AUTOSTART:
       if (!set_autostart(!is_autostart_enabled()))
-        CALL(MessageBoxW)(NULLPTR, W("自動起動の設定を変更できませんでした。"), W("mknkDesktopCats"), 0x10u);
+        show_app_message(NULLPTR, W("自動起動の設定を変更できませんでした。"), W("mknkDesktopCats"));
       break;
     case ID_AUTOHIDE:
       g_settings.autoHideFullscreen = !g_settings.autoHideFullscreen;
@@ -915,7 +916,7 @@ static void add_tray_icon(void) {
   g_tray.uID = 1;
   g_tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   g_tray.uCallbackMessage = WM_TRAY;
-  g_tray.hIcon = CALL(LoadIconW)(NULLPTR, IDI_APPLICATION);
+  g_tray.hIcon = g_smallIcon ? g_smallIcon : CALL(LoadIconW)(g_instance, APP_ICON_RESOURCE);
   wide_copy(g_tray.szTip, (const WCHAR*)APP_TITLE_VERSION_W, 128u);
   g_trayAdded = CALL(Shell_NotifyIconW)(NIM_ADD, &g_tray) != 0;
 }
@@ -1082,23 +1083,21 @@ static LRESULT MSABI ControllerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
 static int register_window_classes(void) {
   WNDCLASSEXW windowClass;
+  g_smallIcon = CALL(LoadImageW)(g_instance, APP_ICON_RESOURCE, IMAGE_ICON,
+    CALL(GetSystemMetrics)(SM_CXSMICON), CALL(GetSystemMetrics)(SM_CYSMICON), 0);
   mem_zero(&windowClass, sizeof(windowClass));
   windowClass.cbSize = sizeof(windowClass);
   windowClass.style = CS_DBLCLKS;
   windowClass.lpfnWndProc = PetProc;
   windowClass.hInstance = g_instance;
-  windowClass.hIcon = CALL(LoadIconW)(NULLPTR, IDI_APPLICATION);
-  windowClass.hIconSm = windowClass.hIcon;
+  windowClass.hIcon = CALL(LoadIconW)(g_instance, APP_ICON_RESOURCE);
+  windowClass.hIconSm = g_smallIcon;
   windowClass.hCursor = CALL(LoadCursorW)(NULLPTR, IDC_ARROW);
   windowClass.lpszClassName = W("mknkDesktopCats.Pet");
   if (!CALL(RegisterClassExW)(&windowClass)) return 0;
 
-  mem_zero(&windowClass, sizeof(windowClass));
-  windowClass.cbSize = sizeof(windowClass);
+  windowClass.style = 0;
   windowClass.lpfnWndProc = ControllerProc;
-  windowClass.hInstance = g_instance;
-  windowClass.hIcon = CALL(LoadIconW)(NULLPTR, IDI_APPLICATION);
-  windowClass.hCursor = CALL(LoadCursorW)(NULLPTR, IDC_ARROW);
   windowClass.lpszClassName = W("mknkDesktopCats.Controller");
   return CALL(RegisterClassExW)(&windowClass) != 0;
 }
@@ -1107,11 +1106,11 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
   MSG message;
   int result;
   g_heap = CALL(GetProcessHeap)();
+  g_instance = CALL(GetModuleHandleW)(NULLPTR);
   CALL(SetProcessDPIAware)();
   g_singleInstance = CALL(CreateMutexW)(NULLPTR, FALSE, W("Local\\mknkDesktopCats.Singleton"));
   if (g_singleInstance && CALL(GetLastError)() == ERROR_ALREADY_EXISTS) {
-    CALL(MessageBoxW)(NULLPTR, W("ゆりちゃんとオニャンコポンは、すでにデスクトップにいます。"),
-                      W("mknkDesktopCats"), 0x40u);
+    show_app_message(NULLPTR, W("ゆりちゃんとオニャンコポンは、すでにデスクトップにいます。"), W("mknkDesktopCats"));
     CALL(CloseHandle)(g_singleInstance);
     CALL(ExitProcess)(0);
   }
@@ -1119,13 +1118,11 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
   init_settings_path();
   load_settings();
   if (!init_sprites()) {
-    CALL(MessageBoxW)(NULLPTR, W("内蔵されている猫の画像を読み込めませんでした。"),
-                      W("mknkDesktopCats"), 0x10u);
+    show_app_message(NULLPTR, W("内蔵されている猫の画像を読み込めませんでした。"), W("mknkDesktopCats"));
     CALL(ExitProcess)(2);
   }
-  g_instance = CALL(GetModuleHandleW)(NULLPTR);
   if (!register_window_classes()) {
-    CALL(MessageBoxW)(NULLPTR, W("ウィンドウの初期化に失敗しました。"), W("mknkDesktopCats"), 0x10u);
+    show_app_message(NULLPTR, W("ウィンドウの初期化に失敗しました。"), W("mknkDesktopCats"));
     free_sprites();
     CALL(ExitProcess)(3);
   }
@@ -1157,8 +1154,7 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
       0, 0, g_sizes[g_settings.sizeIndex], g_sizes[g_settings.sizeIndex],
       NULLPTR, NULLPTR, g_instance, pet);
     if (!pet->hwnd || !create_pet_surface(pet, g_sizes[g_settings.sizeIndex])) {
-      CALL(MessageBoxW)(NULLPTR, W("猫の表示ウィンドウを作成できませんでした。"),
-                        W("mknkDesktopCats"), 0x10u);
+      show_app_message(NULLPTR, W("猫の表示ウィンドウを作成できませんでした。"), W("mknkDesktopCats"));
       CALL(DestroyWindow)(g_controller);
       break;
     }
@@ -1181,6 +1177,7 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
 
   for (int i = 0; i < PET_COUNT; i++) destroy_pet_surface(&g_pets[i]);
   free_sprites();
+  if (g_smallIcon) CALL(DestroyIcon)(g_smallIcon);
   if (g_singleInstance) CALL(CloseHandle)(g_singleInstance);
   CALL(ExitProcess)(result < 0 ? 5u : 0u);
   for (;;) { }

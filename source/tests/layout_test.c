@@ -4,6 +4,7 @@
 int main(void) {
   int ok = 1;
   ok &= sizeof(BITMAPINFOHEADER) == 40;
+  ok &= sizeof(MSGBOXPARAMSW) == 80;
   ok &= sizeof(BITMAPINFO) == 44;
   ok &= sizeof(WNDCLASSEXW) == 80;
   ok &= sizeof(MSG) == 48;

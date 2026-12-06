@@ -43,15 +43,19 @@ const unaffectedMain=existingSource('src/main.c')
   .replace('static BYTE* g_onyankoponExtra[ONYANKOPON_EXTRA_POSES];\n','')
   .replace('  unsigned int stride = pet->id == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;\n', '')
   .replace('reference_step_pixels(&pet->reference, (unsigned int)size, stride)', 'reference_step_pixels(&pet->reference, (unsigned int)size)');
-assert(hash(unaffectedMain)==='effa5fabaa1bb95a732939eeec98b5f95e3c39bfbb1ee5a1df0597ccf6117bd1',
-  'main.c changed outside the approved rendering, timer, menu, stride or review setup');
+assert(hash(unaffectedMain)==='53df710a5ab2ee91a997e61f2bf245112f133b34099f758e9c9c85e01f9a14a1',
+  'main.c changed outside the approved rendering, timer, menu, stride, review or app icon setup');
 const behavior=existingSource('src/pet_behavior.h');
 const stableFunctions=['pet_behavior_random','pet_behavior_init','pet_behavior_moves','pet_behavior_jump_offset'];
 const stableBehavior=stableFunctions.map(name =>
   behavior.match(new RegExp('^static [^\\n]* '+name+'\\([\\s\\S]*?^\\}', 'm'))[0]).join('\n');
 assert(hash(stableBehavior)==='6797ae3b163c3622c7330ae9246391ffc3b2be2589b86be1fc215bc0e39a2f1d',
   'Random generator, initialization, horizontal movement rule or jump trajectory changed');
-for(const [file,expected] of Object.entries(base192.unchangedRuntimeFiles)) {
+// The icon setup also covers the message boxes and their Win32 parameter structure.
+const runtimeFiles={...base192.unchangedRuntimeFiles,
+  'src/win32_min.h':'d00ce2d999d5df55edebaa60f1b75930ff2634728fb49ac6232cf4aafe3b7997',
+  'src/version_ui.h':'a5b5153391b4f4164d783a8daf8c11121e93158a17caf10ce2e24dcaf9035007'};
+for(const [file,expected] of Object.entries(runtimeFiles)) {
   if(file==='src/main.c'||file==='src/pet_behavior.h') continue;
   assert(hash(existingSource(file))===expected,`Preserved runtime file changed: ${file}`);
 }
@@ -68,7 +72,7 @@ for(const [file,expected] of Object.entries(baseline.restPng))
 const reportPath=path.join(project,'build/reference-validation.json');
 const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
 report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+2,
-  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
+  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
   allRestRgbaAndImportParametersUnchanged:true,ordinaryWalkClockUnchanged:true,ordinaryYuriWalkMovementUnchanged:true,
   settingsCodeUnchanged:true,jumpTrajectoryUnchanged:true};
 fs.writeFileSync(reportPath,JSON.stringify(report,null,2));

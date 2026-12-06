@@ -8,11 +8,13 @@ node_bin="${CODEX_PRIMARY_RUNTIME_NODE:-node}"
 node_modules="${CODEX_PRIMARY_RUNTIME_NODE_MODULES:-}"
 
 mkdir -p "$build_dir/imports" "$build_dir/assets" "$dist_dir"
-python3 "$project_dir/tools/build_version.py"
-
 if [[ -n "$node_modules" ]]; then
   export NODE_PATH="$node_modules"
 fi
+
+icon_dir="$project_dir/art_source/icon"
+"$node_bin" "$project_dir/tools/build_app_icon.mjs" "$icon_dir/mknkDesktopCats.png" "$icon_dir/mknkDesktopCats.ico"
+python3 "$project_dir/tools/build_version.py"
 
 "$node_bin" "$project_dir/tools/build_assets.mjs" \
   "$project_dir/art_source/reference" "$build_dir/assets"
