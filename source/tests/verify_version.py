@@ -112,11 +112,11 @@ for text in ('バージョン情報…', 'バージョン: ' + version, 'ゆり�
     assert text.encode('utf-16le') in data, 'Missing runtime version UI: ' + text
 blob = (project / 'build/assets/sprites.rle').read_bytes()
 # The user approved new walking images; reference/rest checks own image provenance.
-assert struct.unpack_from('<6I', blob, 4) == (2, 425, 425, 2, 14, 32)
+assert struct.unpack_from('<6I', blob, 4) == (2, 425, 425, 2, 15, 32)
 assert blob in data
 result = {'result': 'PASS', 'productVersion': version, 'fileVersion': strings['FileVersion'],
           'resourceLanguage': 'Japanese/Unicode', 'resourceRvaValid': True,
-          'embeddedImageCount': 60, 'runtimeVersionLabelsPresent': True,
+          'embeddedImageCount': 62, 'runtimeVersionLabelsPresent': True,
           'embeddedIconSizesVerified': icon_sizes,
           'windowsExplorerTested': False}
 report_path = project / 'build/reference-validation.json'

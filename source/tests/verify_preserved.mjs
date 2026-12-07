@@ -9,6 +9,7 @@ const assert=(ok,message)=>{if(!ok)throw new Error(message);};
 const base192=JSON.parse(fs.readFileSync(path.join(project,'tests/base-v1.9.2.json'),'utf8'));
 const existingSource=file=>{
   const text=fs.readFileSync(path.join(project,file),'utf8').replaceAll('\r\n','\n');
+  if(file==='src/walk_animation.h') return text.replace('#define FRAME_COUNT 15\n', '#define FRAME_COUNT 14\n');
   if(file==='src/reference_walk.h') return text.replace(', unsigned int stride)', ')')
     .replace('#define ONYANKOPON_STRIDE 112u\n', '')
     .replace('+= stride * size', '+= REFERENCE_STRIDE * size');

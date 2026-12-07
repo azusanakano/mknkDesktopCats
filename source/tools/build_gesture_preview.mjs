@@ -49,13 +49,16 @@ export async function buildGesturePreviews(project) {
     if (windows) execFileSync('cl.exe', ['/nologo', '/utf-8', '/O2', '/std:c11', source, '/Fe' + helper], {cwd: scratch});
     else execFileSync(process.env.CC || 'cc', ['-std=c11', '-O2', source, '-o', helper], {cwd: scratch});
     const blob = fs.readFileSync(path.join(project, 'build/assets/sprites.rle'));
+    const frameCount = blob.readUInt32LE(20);
     const cats = [];
     for (const cat of [0, 1]) {
       const frames = [], indexByHash = new Map(), actions = {};
-      const sit = unpackFrame(blob, cat * 14 + 8), paw = unpackFrame(blob, cat * 14 + 11);
+      const base = cat * frameCount;
+      const sit = unpackFrame(blob, base + 8);
+      const portraits = {paw: unpackFrame(blob, base + 11), type: unpackFrame(blob, base + 14)};
       for (const action of ['sit', 'paw', 'tilt', 'bow', 'look', 'review', 'type']) {
         const output = execFileSync(helper, [String(cat), action], {
-          input: action === 'paw' || action === 'type' ? paw : sit,
+          input: portraits[action] || sit,
           maxBuffer: 128 * 1024 * 1024, windowsHide: true
         });
         if (!output.length || output.length % frameBytes) throw new Error('Incomplete gesture preview: ' + action);

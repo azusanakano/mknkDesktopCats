@@ -10,7 +10,7 @@ const sharp=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
 const [,,sourceDir,outputDir]=process.argv;
 if(!sourceDir||!outputDir) throw new Error('usage: build_assets.mjs <reference-dir> <output-dir>');
 const n=CELL_SIZE,frames=[],runPoses=[],reports={},restReports={};
-const totalFrames=FRAME_COUNT+REST_COUNT;
+const totalFrames=FRAME_COUNT+REST_COUNT+1;
 const restDir=path.join(path.dirname(sourceDir),'rest');
 const runDir=path.join(path.dirname(sourceDir),'run');
 for(const dir of [outputDir,path.join(outputDir,'walk'),path.join(outputDir,'rest')]) fs.mkdirSync(dir,{recursive:true});
@@ -80,6 +80,11 @@ for(const name of Object.keys(SOURCES)) {
     writeComplete(path.join(outputDir,'rest',`${name}_${action}.png`),restPng);
     frames.push(encode(rest.cells[index]));
   }
+  const typingFile=path.resolve(sourceDir,'../typing',name+'.png');
+  const typing=await sharp(typingFile).raw().toBuffer({resolveWithObject:true});
+  if(typing.info.width!==n||typing.info.height!==n||typing.info.channels!==4)
+    throw new Error('Expected a full RGBA typing portrait: '+typingFile);
+  frames.push(encode(typing.data));
   restReports[name]=rest.report;
 }
 // The base block contains each cat's walking and resting frames; runs follow it.
@@ -93,9 +98,9 @@ fs.writeFileSync(path.join(outputDir,'sprites.rle'),blob);
 fs.writeFileSync(path.join(outputDir,'reference-import.json'),JSON.stringify(reports,null,2));
 fs.writeFileSync(path.join(outputDir,'rest-import.json'),JSON.stringify(restReports,null,2));
 fs.writeFileSync(path.join(outputDir,'asset-report.json'),JSON.stringify({version:fs.readFileSync(new URL('../VERSION',import.meta.url),'utf8').trim(),width:n,height:n,cats:2,
-  framesPerCat:totalFrames,walkingFramesPerCat:FRAME_COUNT,restingFramesPerCat:REST_COUNT,
+  framesPerCat:totalFrames,walkingFramesPerCat:FRAME_COUNT,restingFramesPerCat:REST_COUNT,typingFramesPerCat:1,
   runPosesPerCat:RUN_POSES,runCycleColumns:RUN_COLUMNS,runStride:RUN_STRIDE,
-  restActions:REST_ACTIONS,frameOrder:'F01..F08, sit, sleep, stretch, paw, jump, alert for each cat; then Yuri run, Onyankopon run',normalCycleMs:CYCLE_MS.normal,
+  restActions:REST_ACTIONS,frameOrder:'F01..F08, sit, sleep, stretch, paw, jump, alert, type for each cat; then Yuri run, Onyankopon run',normalCycleMs:CYCLE_MS.normal,
   cycleMs:CYCLE_MS,encodedBytes:blob.length,uncompressedBytes:frames.length*n*n*4,
   originalSourceBytesPreserved:true,sourceRgbPreserved:false,wholeFrameUniformResampling:true,alphaEstimated:true,displayFormat:'premultiplied BGRA'},null,2));
-console.log(`sprites: ${FRAME_COUNT} walking drawings, ${RUN_POSES} gallop poses and ${REST_COUNT} restored poses per cat, ${blob.length} bytes`);
+console.log(`sprites: ${FRAME_COUNT} walking drawings, ${RUN_POSES} gallop poses and ${REST_COUNT} restored poses plus a typing portrait per cat, ${blob.length} bytes`);

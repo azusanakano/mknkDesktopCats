@@ -7,7 +7,7 @@ const sharp=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
   ?require(path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES,'sharp')):require('sharp');
 const assert=(v,m)=>{if(!v)throw new Error(m);};
 const assets=path.dirname(process.argv[2]);
-const blob=fs.readFileSync(process.argv[2]),n=425,framesPerCat=14,hashes=new Set();
+const blob=fs.readFileSync(process.argv[2]),n=425,framesPerCat=15,hashes=new Set();
 const firstRun=2*framesPerCat,runPoses=16,runColumns=4,count=firstRun+2*runPoses;
 // Independent digests of the original sheets and their sixteen complete
 // drawings, cropped, uniformly scaled and converted to the EXE's BGRA order.
@@ -30,11 +30,11 @@ for (const sheet of runSheets) {
 const restNames=['sit','sleep','stretch','paw','jump','alert'];
 assert(blob.subarray(0,4).toString()==='MKCT','bad magic');
 assert([2,n,n,2,framesPerCat,2*runPoses].every((v,i)=>blob.readUInt32LE(4+i*4)===v),'bad asset header');
-// Yuri's full-body walk and all twelve resting poses are byte-identical to v1.11.3.
+// All twelve historical resting poses retain their exact encoded bytes.
 const preserved=crypto.createHash('sha256');
-for (const [start,end] of [[0,14],[22,28]])
+for (const [start,end] of [[8,14],[23,29]])
   preserved.update(blob.subarray(blob.readUInt32LE(28+start*8),blob.readUInt32LE(28+end*8)));
-assert(preserved.digest('hex')==='0379c2fcdbd4e856073700282f46b5bb1da72befc905fa6d739bfd09a279b0db','Yuri walk or resting poses changed');
+assert(preserved.digest('hex')==='71102789a9154c0245a66dfc9b3c98c610c79e2f3f4a72acc32da1314d960443','A restored resting pose changed');
 // Measure the displayed silhouettes after decoding the same pixels as the EXE.
 // Alpha >= 128 ignores faint fur around the paws. The lower third contains
 // the legs in both portraits, so its width distinguishes gathering from reach.
@@ -60,9 +60,16 @@ for(let index=0;index<count;index++){
     });
   } else {
     const cat=index<framesPerCat?'yuri':'onyankopon';
-    const pngPath=slot<8?path.join('walk',`${cat}_walk_${String(slot+1).padStart(2,'0')}.png`)
-      :path.join('rest',`${cat}_${restNames[slot-8]}.png`);
-    image=sharp(path.join(assets,pngPath));
+    if(slot===14) {
+      const portrait=fs.readFileSync(new URL('../art_source/typing/'+cat+'.png',import.meta.url));
+      const expected=cat==='yuri'?'c4624f9e3f29e3ec72c4039ec19f6d4b17431618a2003fec93da8f0fb3ba3df7':'ad05ed78b5d736d6a9933bd235a0966b58c2fb5918514b5f0bdc1a07ddc7985c';
+      assert(crypto.createHash('sha256').update(portrait).digest('hex')===expected,'Typing artwork changed: '+cat);
+      image=sharp(portrait);
+    } else {
+      const pngPath=slot<8?path.join('walk',`${cat}_walk_${String(slot+1).padStart(2,'0')}.png`)
+        :path.join('rest',`${cat}_${restNames[slot-8]}.png`);
+      image=sharp(path.join(assets,pngPath));
+    }
   }
   const {data:rgba,info}=await image.raw().toBuffer({resolveWithObject:true});
   assert(info.width===n&&info.height===n&&info.channels===4,'bad PNG format');

@@ -11,8 +11,8 @@ const asset=JSON.parse(fs.readFileSync(path.join(artwork,'asset-report.json'),'u
 const restReports=JSON.parse(fs.readFileSync(path.join(artwork,'rest-import.json'),'utf8'));
 const restActions=['sit','sleep','stretch','paw','jump','alert'];
 const walkingFrames=asset.walkingFramesPerCat;
-if(walkingFrames!==8 || asset.framesPerCat!==walkingFrames+restActions.length)
-  throw new Error('Expected eight walking frames and six restored poses');
+if(walkingFrames!==8 || asset.typingFramesPerCat!==1 || asset.framesPerCat!==walkingFrames+restActions.length+1)
+  throw new Error('Expected eight walking frames, six restored poses and one typing portrait');
 if(asset.runPosesPerCat!==16 || asset.runCycleColumns!==4)
   throw new Error('Expected two 4 by 4 running cycles');
 const gestures=await buildGesturePreviews(project);

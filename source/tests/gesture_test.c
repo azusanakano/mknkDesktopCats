@@ -41,6 +41,15 @@ int main(void) {
         int tipX = pet ? 77 : 94, tipY = pet ? 289 : 306;
         assert(memcmp(right[tipY - 25][tipX], original[tipY - 25][tipX], 4) != 0);
         assert(memcmp(right[330][140], original[330][140], 4) == 0);
+      } else if (states[i] == STATE_TYPE) {
+        assert(!gesture_pose(STATE_TYPE, 0) && !gesture_pose(STATE_TYPE, 6));
+        assert(memcmp(right[326], original[326], (SIDE - 326) * sizeof right[0]) == 0);
+        assert(memcmp(right[315][222], original[315][222], 4) != 0);
+        assert(memcmp(right[303][264], original[303][264], 4) == 0);
+        int farTap = gesture_pose(STATE_TYPE, 9);
+        gesture_render(&right[0][0][0], &original[0][0][0], SIDE, 1, pet, farTap);
+        assert(memcmp(right[303][264], original[303][264], 4) != 0);
+        assert(memcmp(right[315][222], original[315][222], 4) == 0);
       } else if (states[i] == STATE_SIT) {
         assert(memcmp(right[200], original[200], sizeof right[200]) == 0);
         assert(!gesture_pose(STATE_SIT, 10) && !gesture_pose(STATE_SIT, 24));

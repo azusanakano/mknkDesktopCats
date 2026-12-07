@@ -8,16 +8,17 @@ import path from 'node:path';
 export const SOURCES = Object.freeze({
   yuri: Object.freeze({
     file:'yuri_walk_sheet.jpg',
+    drawingSha256:'313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37',
     sha256:'9d989f4a5198569387e402bdc47518928fd62902f97861d848a4e32da4be4e75',
     width:2048,height:1024,rowOrigins:Object.freeze([21,504]),
     rowHeights:Object.freeze([512,512]),groundExclusive:349
   }),
   onyankopon: Object.freeze({
     file:'onyankopon_walk_sheet.jpg',
+    drawingSha256:'bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119',
     sha256:'212a0fb69d8d926dbbc690d1a731e8a91266433d86be05c6c5a47cf8644dfb66',
     width:2048,height:1012,rowOrigins:Object.freeze([21,501]),
-    rowHeights:Object.freeze([512,511]),groundExclusive:349,
-    revisions:{7:{file:'walk/onyankopon_f07.png',sha256:'f2431e17d2db5933e6bd555ae153072b4e69aaaa34fa1cae26d8324b043f07a8'}}
+    rowHeights:Object.freeze([512,511]),groundExclusive:349
   })
 });
 export const SOURCE_WIDTH = 2048;
@@ -77,6 +78,13 @@ export async function importReference(sharp,inputPath,name) {
   }
 
   const n=CELL_SIZE,s=SOURCE_CELL_SIZE,cells=[],records=[];
+  const drawingFile='walk/'+name+'_cycle.png';
+  const drawings=fs.readFileSync(path.resolve(path.dirname(inputPath),'..',drawingFile));
+  if(hash(drawings)!==spec.drawingSha256) throw new Error('Unexpected walking artwork: '+drawingFile);
+  const atlas=sharp(drawings);
+  const layout=await atlas.metadata();
+  if(layout.width!==4*n||layout.height!==2*n||layout.channels!==4)
+    throw new Error('Expected eight complete RGBA walking drawings: '+drawingFile);
   for(let slot=0;slot<FRAME_COUNT;slot++) {
     const col=slot%4,row=Math.floor(slot/4);
     const left=COLUMN_BOUNDS[col],top=spec.rowOrigins[row];
@@ -98,20 +106,10 @@ export async function importReference(sharp,inputPath,name) {
     if(b.minX<2 || b.minY<2 || b.maxX>=width-2 || b.maxY>=height-2)
       throw new Error(`${name} F${slot+1}: clipped source foreground`);
 
-    // All sixteen whole-frame cells use exactly the same scale. This is spatial
-    // resampling only: no new animation frames or individual pose translations.
-    let cell=await sharp(preResize,{raw:{width:s,height:s,channels:4}})
+    const fromSheet=await sharp(preResize,{raw:{width:s,height:s,channels:4}})
       .resize(n,n,{fit:'fill',kernel:RESIZE_KERNEL}).raw().toBuffer();
-    const revision=spec.revisions?.[slot+1];
-    let artwork;
-    if(revision) {
-      const bytes=fs.readFileSync(path.resolve(path.dirname(inputPath),'..',revision.file));
-      if(hash(bytes)!==revision.sha256) throw new Error('Unexpected walk drawing: '+revision.file);
-      const {data,info}=await sharp(bytes).raw().toBuffer({resolveWithObject:true});
-      if(info.width!==n||info.height!==n||info.channels!==4) throw new Error('Expected a full RGBA walk frame: '+revision.file);
-      artwork={...revision,sheetRgbaSha256:hash(cell)};
-      cell=data;
-    }
+    const cell=await atlas.clone().extract({left:col*n,top:row*n,width:n,height:n}).raw().toBuffer();
+    const artwork={file:drawingFile,sha256:spec.drawingSha256,slot,sheetRgbaSha256:hash(fromSheet)};
     const stats=measure(cell,n,n);
     if(stats.visiblePixels<30000 || stats.visiblePixels>65000)
       throw new Error(`${name} F${slot+1}: bad runtime coverage ${stats.visiblePixels}`);
@@ -125,7 +123,7 @@ export async function importReference(sharp,inputPath,name) {
       cropRgbSha256:hash(cropRgb),preResizeRgbaSha256:hash(preResize),
       preResizeRgbPreserved:true,sourceBounds:sourceStats.bounds,
       sourceGroundExclusive:sourceStats.groundExclusive,
-      ...stats,rgbaSha256:hash(cell),...(artwork?{artwork}:{})});
+      ...stats,rgbaSha256:hash(cell),artwork});
   }
   return {cells,report:{name,source:spec.file,sha256:hash(input),
     sourceWidth:spec.width,sourceHeight:spec.height,sourceFormat:'jpeg',
@@ -139,7 +137,7 @@ export async function importReference(sharp,inputPath,name) {
     poseWarp:false,interpolation:false,temporalInterpolation:false,
     spatialResampling:true,resampling:{kernel:RESIZE_KERNEL,width:n,height:n,scaleX:n/s,scaleY:n/s,alphaAware:true},
     preResizeRgbPreserved:true,sourceRgbPreserved:false,rgbModified:true,
-    rgbModificationNote:'Decoded source RGB is copied exactly during crop/keying; alpha-aware uniform spatial resampling changes runtime RGB. No recoloring or green de-spill is applied.',
+    rgbModificationNote:'Decoded source RGB is copied exactly during crop/keying; the resized reference is recorded separately from the finished full-body artwork.',
     alphaMethod:'Before resizing, alpha-only green chroma key: excess = G - max(R,B); preserve source alpha at excess <= 8, zero at >= 40, linear coverage between. Decoded source RGB stays unchanged until the whole RGBA cell is uniformly resampled.',
     alphaKey:{excessOpaqueMax:8,excessTransparentMin:40,sourceAlphaPreservedOrReduced:true},
     alphaGroundTruthAvailable:false,sourceHasTiming:false,defaultCycleMs:1200,cycleMs:CYCLE_MS,

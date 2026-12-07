@@ -1,11 +1,12 @@
 {
-  "version": "1.11.5",
+  "version": "1.12.1",
   "width": 425,
   "height": 425,
   "cats": 2,
-  "framesPerCat": 14,
+  "framesPerCat": 15,
   "walkingFramesPerCat": 8,
   "restingFramesPerCat": 6,
+  "typingFramesPerCat": 1,
   "runPosesPerCat": 16,
   "runCycleColumns": 4,
   "runStride": 144,
@@ -17,15 +18,15 @@
     "jump",
     "alert"
   ],
-  "frameOrder": "F01..F08, sit, sleep, stretch, paw, jump, alert for each cat; then Yuri run, Onyankopon run",
+  "frameOrder": "F01..F08, sit, sleep, stretch, paw, jump, alert, type for each cat; then Yuri run, Onyankopon run",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "encodedBytes": 11134279,
-  "uncompressedBytes": 43350000,
+  "encodedBytes": 11522893,
+  "uncompressedBytes": 44795000,
   "originalSourceBytesPreserved": true,
   "sourceRgbPreserved": false,
   "wholeFrameUniformResampling": true,

@@ -98,13 +98,13 @@ static BYTE* test_sprite(int frame) {
 /* Put the RLE slot number in the first pixel of each frame. This checks
    the production loader and cache indexing independently of the atlas writer. */
 static void check_sprite_slots(void) {
-  enum { count = 60, pixels = SOURCE_W * SOURCE_H, header = 28 + count * 8,
+  enum { count = 62, pixels = SOURCE_W * SOURCE_H, header = 28 + count * 8,
          frameBytes = 5 + (pixels - 1 + 126) / 127 };
   size_t bytes = header + count * frameBytes;
   BYTE* blob = calloc(1, bytes);
   assert(blob);
   memcpy(blob, "MKCT", 4);
-  const DWORD geometry[] = {2, SOURCE_W, SOURCE_H, 2, 14, 32};
+  const DWORD geometry[] = {2, SOURCE_W, SOURCE_H, 2, 15, 32};
   memcpy(blob + 4, geometry, sizeof(geometry));
   for (int i = 0; i < count; i++) {
     DWORD offset = header + i * frameBytes, length = frameBytes;
@@ -116,10 +116,10 @@ static void check_sprite_slots(void) {
   }
   assert(decode_sprites(blob, bytes));
   for (int cat = 0; cat < 2; cat++) {
-    for (int pose = 0; pose < 14; pose++)
-      assert(frame_pixels(cat, pose)[0] == 14 * cat + pose);
+    for (int pose = 0; pose < 15; pose++)
+      assert(frame_pixels(cat, pose)[0] == 15 * cat + pose);
     for (int i = 0; i < 16; i++)
-      assert(frame_pixels(cat, 14+i)[0] == 28+cat*16+i);
+      assert(frame_pixels(cat, 15+i)[0] == 30+cat*16+i);
   }
   free_sprites(); free(blob);
 }
@@ -277,7 +277,7 @@ int main(void) {
   const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP,
                             STATE_ALERT, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
   const int restFrames[] = {FRAME_SIT, FRAME_SLEEP, FRAME_STRETCH, FRAME_PAW, FRAME_JUMP,
-                            FRAME_ALERT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_PAW};
+                            FRAME_ALERT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_TYPE};
   for (unsigned int i = 0; i < sizeof(restStates) / sizeof(restStates[0]); i++) {
     begin_pet_state(&pet, restStates[i]);
     int restX = pet.x, baseline = pet.baseY;

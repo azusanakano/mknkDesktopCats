@@ -5,10 +5,10 @@
 #include "pet_behavior.h"
 
 int main(void) {
-  assert(FRAME_COUNT == 14 && WALK_FRAME_COUNT == 8);
+  assert(FRAME_COUNT == 15 && WALK_FRAME_COUNT == 8);
   const int restStates[] = {STATE_SIT, STATE_SLEEP, STATE_STRETCH, STATE_PAW, STATE_JUMP,
                             STATE_ALERT, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
-  const int restFrames[] = {8, 9, 10, 11, 12, 13, 8, 8, 8, 8, 11};
+  const int restFrames[] = {8, 9, 10, 11, 12, 13, 8, 8, 8, 8, 14};
   const int restCount = sizeof(restStates) / sizeof(restStates[0]);
   unsigned int totalChance = 0;
   for (int i = 0; i < STATE_COUNT; i++) totalChance += pet_actions[i].chance;

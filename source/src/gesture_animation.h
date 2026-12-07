@@ -57,8 +57,11 @@ static int gesture_pose(int state, unsigned int elapsedTicks) {
             + gesture_pulse(t, 12, 6, 2, 8, 11);
       break;
     case STATE_TYPE:
-      /* The paw rises, hovers briefly, then lands on the keyboard. */
-      return GESTURE_TYPE * 32 + gesture_pulse(t % 11, 0, 5, 1, 3, 8);
+      /* Alternating forepaws share a short rest on the stationary keyboard. */
+      t = (int)(elapsedTicks % 12u);
+      phase = gesture_pulse(t % 6, 0, 3, 1, 2, 6);
+      if (!phase) return 0;
+      return GESTURE_TYPE * 32 + phase + (t >= 6 ? 8 : 0);
     default: return 0;
   }
   return phase ? kind * 32 + phase : 0;
@@ -71,7 +74,7 @@ typedef struct GestureOffsets {
   int shorten;     /* vertical foreshortening during a nod */
   int eyelid;      /* 0=open, 8=closed */
   int pawLift;
-  int laptop;
+  int keystroke;
 } GestureOffsets;
 
 static GestureOffsets gesture_offsets(int pose) {
@@ -91,7 +94,7 @@ static GestureOffsets gesture_offsets(int pose) {
     case GESTURE_REVIEW:
       g.drop = phase; g.shorten = phase * 2; g.angle = -phase * 2; break;
     case GESTURE_WAVE: g.pawLift = phase * 4; break;
-    case GESTURE_TYPE: g.pawLift = phase * 2; g.laptop = 1; break;
+    case GESTURE_TYPE: g.keystroke = phase; break;
   }
   return g;
 }
@@ -196,54 +199,16 @@ static void gesture_sample(unsigned char *out, const unsigned char *original,
   }
 }
 
-/* Paint the laptop in the reaching portrait's coordinate system. The base
-   passes under the painted paw; the back of the screen is in front of it. */
-static void gesture_laptop(unsigned char *p, int x, int y, int pet) {
-  int dx = x - 27, hinge = 329 - dx / 5 - (pet ? 9 : 0);
-  int depth = y - hinge;
-  int left = 27 + depth * 2, right = 99 + depth * 2;
-  if (depth >= 0 && depth <= 17 && x >= left && x <= right) {
-    int material = depth >= 14 ? 55 : 138;
-    if (depth < 11 && depth > 2 && x > left + 4 && x < right - 4)
-      material = (depth % 3 == 0 || (x - left) % 7 == 0) ? 124 : 64;
-    int behind = 255 - p[3];
-    p[0] += (unsigned char)((material + 9) * behind / 255);
-    p[1] += (unsigned char)((material + 4) * behind / 255);
-    p[2] += (unsigned char)(material * behind / 255);
-    p[3] = 255;
-  }
-  /* Sloped, chamfered lid with a satin edge and a small circular inlay. */
-  int up = -depth, edge = x - (27 - up / 4);
-  if (up >= 0 && up <= 68 && edge >= 0 && edge <= 72 &&
-      !(up >= 66 && (edge < 2 || edge > 70))) {
-    int gray = 68 + up / 4 + (72 - edge) / 8;
-    if (up == 68 || edge < 2) gray = 168;
-    if (up < 3 || edge > 70) gray = 42;
-    int lx = edge - 37, ly = up - 35;
-    int radius = lx * lx + ly * ly;
-    if (radius >= 7 && radius <= 18) gray = 157;
-    p[0] = (unsigned char)(gray + 11); p[1] = (unsigned char)(gray + 5);
-    p[2] = (unsigned char)gray; p[3] = 255;
-  }
-}
-
-static void gesture_headphones(unsigned char *p, int x, int y, int pet) {
-  int cx = pet ? 150 : 146, cy = pet ? 165 : 158;
-  int dx = x - cx, dy = y - cy;
-  int radius = dx * dx + dy * dy;
-  int gray = -1;
-  if (dy <= 0 && radius >= 47 * 47 && radius <= 54 * 54)
-    gray = radius >= 52 * 52 ? 78 : radius >= 50 * 50 ? 56 : 35;
-  int cupX = dx - 48, cupY = dy + 2;
-  int oval = cupX * cupX * 3 + cupY * cupY;
-  if (oval <= 360) {
-    gray = oval >= 255 ? 32 : oval >= 179 ? 68 : 50 - cupY / 3;
-    if (oval < 58) gray = 84;
-  }
-  if (gray >= 0) {
-    p[0] = (unsigned char)(gray + 9); p[1] = (unsigned char)(gray + 4);
-    p[2] = (unsigned char)gray; p[3] = 255;
-  }
+/* Each forearm flexes toward its own row of keys. The displacement tapers to
+   zero at the contact line, keeping the keyboard, hinge and screen stationary. */
+static int gesture_keystroke(int x, int y, int phase) {
+  int far = phase > 8;
+  int press = far ? phase - 8 : phase;
+  int tipX = far ? 265 : 225, tipY = far ? 315 : 326;
+  int along = gesture_clamp(40 - gesture_abs(x - tipX + 12), 0, 32);
+  int across = gesture_clamp(18 - gesture_abs(y - (tipY - 10 + (x - tipX) * 3 / 5)), 0, 14);
+  int aboveKeys = gesture_clamp(tipY - y, 0, 9);
+  return press * 64 * along * across * aboveKeys / (32 * 14 * 9);
 }
 
 /* Input is the immutable, premultiplied BGRA rest frame. Sample in canonical
@@ -261,13 +226,11 @@ static void gesture_render(unsigned char *dest, const unsigned char *original425
       if (head && y < 245 && x < 307) gesture_head(&g, petId, x, y, &sx, &sy, &crease);
       if (g.pawLift && x < 200 && y > 186 && y < 350)
         gesture_paw(petId, x, y, g.pawLift, &sx, &sy);
+      if (g.keystroke && x >= 171 && x < 294 && y > 262 && y < 326)
+        sy -= gesture_keystroke(x, y, g.keystroke);
       unsigned char *p = dest + (py * size + px) * 4;
       gesture_sample(p, original425, sx, sy);
       if (crease) for (int c = 0; c < 3; c++) p[c] = (unsigned char)(p[c] * (256 - crease) / 256);
-      if (g.laptop) {
-        if (x < 151 && y > 230 && y < 365) gesture_laptop(p, x, y, petId);
-        if (x >= 85 && x <= 209 && y > 93 && y < 189) gesture_headphones(p, x, y, petId);
-      }
     }
   }
 }

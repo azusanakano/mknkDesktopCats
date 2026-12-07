@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.11.5",
+  "version": "1.12.1",
   "cats": [
     {
       "name": "yuri",
@@ -28,6 +28,16 @@
             "width": 512,
             "height": 512
           },
+          "abdomen": {
+            "edgeNearHip": 270,
+            "edgeNearChest": 262,
+            "fullness": 8
+          },
+          "hip": {
+            "upper": 89,
+            "lower": 66,
+            "maxInset": 1.9
+          },
           "sourceCellSize": 512,
           "padding": {
             "right": 0,
@@ -40,11 +50,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "42540afce6134f3feff5315ee3ee40666418590c562ef35d567f38a967da1035",
           "preResizeRgbaSha256": "9ab9d9c3f9afc603a8e8f6a395e338724aa4b9cb5d55cccead522a3664394bd0",
-          "rgbaSha256": "4ca1e586cc636bea1afb139c4a150f5e7d431954ce8bf7e0e6ecc98f5a4abec2",
-          "visiblePixels": 54090,
-          "opaquePixels": 48262,
+          "rgbaSha256": "f7dba5458d6e6e0f624637ae52227cd29efe43fed48404f7b6975169e55b22fc",
+          "visiblePixels": 53733,
+          "opaquePixels": 37059,
           "groundExclusive": 347,
-          "partialAlphaPixels": 5828,
+          "partialAlphaPixels": 16674,
           "sourceGreenBackgroundPixelsRemoved": 186345,
           "sourceNeutralCorePixelsPreserved": 72670
         },
@@ -55,6 +65,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 265,
+            "edgeNearChest": 255,
+            "fullness": 10
+          },
+          "hip": {
+            "upper": 99,
+            "lower": 75,
+            "maxInset": 2.9
           },
           "sourceCellSize": 512,
           "padding": {
@@ -68,11 +88,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "edc19bdf01da5ccd9b3ddf9202c2489dd3a7c4f9596449026626800453b505f5",
           "preResizeRgbaSha256": "5b3e392a89c045276a3b189566290d36396b5f320c8bc945b0e2152d0597417e",
-          "rgbaSha256": "a3ffd952d362ea3dfc996660435a2bd3e4db2ddf641f357f2f4f9ae5f837bc9e",
-          "visiblePixels": 50370,
-          "opaquePixels": 45019,
+          "rgbaSha256": "6ffbad345532dbecb701e11f93b8240ad8a1b155576fbe0519ff9a3e9ad9b39e",
+          "visiblePixels": 49007,
+          "opaquePixels": 34711,
           "groundExclusive": 347,
-          "partialAlphaPixels": 5351,
+          "partialAlphaPixels": 14296,
           "sourceGreenBackgroundPixelsRemoved": 191501,
           "sourceNeutralCorePixelsPreserved": 67934
         },
@@ -83,6 +103,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 268,
+            "edgeNearChest": 258,
+            "fullness": 10
+          },
+          "hip": {
+            "upper": 94,
+            "lower": 96,
+            "maxInset": 1.7
           },
           "sourceCellSize": 512,
           "padding": {
@@ -96,11 +126,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "634ddf5d4c240a6c90079696817d1c94a8feeda4be7989e6ddccbcec6b9eb0e2",
           "preResizeRgbaSha256": "3b18bb20bb1e4dca83ad8d3610b19a18857b4b711fbc5cbce13d2a0d1a31314b",
-          "rgbaSha256": "24000fe01f250cf241579203c85cd0e8a2d80ded18dbbfba91ae16cbac73a2b9",
-          "visiblePixels": 49004,
-          "opaquePixels": 43977,
+          "rgbaSha256": "34491aff4bcb21e3c9915001ce402f931d5713606c3357d007f97b7c8978614d",
+          "visiblePixels": 47393,
+          "opaquePixels": 34390,
           "groundExclusive": 347,
-          "partialAlphaPixels": 5027,
+          "partialAlphaPixels": 13003,
           "sourceGreenBackgroundPixelsRemoved": 193359,
           "sourceNeutralCorePixelsPreserved": 66271
         },
@@ -111,6 +141,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 268,
+            "edgeNearChest": 259,
+            "fullness": 9
+          },
+          "hip": {
+            "upper": 91,
+            "lower": 90,
+            "maxInset": 2.7
           },
           "sourceCellSize": 512,
           "padding": {
@@ -124,11 +164,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "7e80cf47cac955b8a555bb8d68cbc43e09b2b744dc040703868d7f523792de3a",
           "preResizeRgbaSha256": "081b587ebbb4583aac40cc99e8d24834ce14fcbbe9e267b572c899c0389f7949",
-          "rgbaSha256": "38840eff37e65d863bd442003bdcf6cfa2f0e28f4a67cdceda062c3ecacb8b1a",
-          "visiblePixels": 52061,
-          "opaquePixels": 46406,
+          "rgbaSha256": "8fb7e3e9f12f738ff7d7c2f450ef900c1906db1fae6569d21bf9c71585ee8d31",
+          "visiblePixels": 51395,
+          "opaquePixels": 35700,
           "groundExclusive": 347,
-          "partialAlphaPixels": 5655,
+          "partialAlphaPixels": 15695,
           "sourceGreenBackgroundPixelsRemoved": 189210,
           "sourceNeutralCorePixelsPreserved": 70076
         },
@@ -139,6 +179,16 @@
             "y": 504,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 272,
+            "edgeNearChest": 264,
+            "fullness": 8
+          },
+          "hip": {
+            "upper": 95,
+            "lower": 84,
+            "maxInset": 5.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -152,11 +202,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "20f70c3ba447f13d1176fa11f5c2ec2833af14ba3e0f86984aa74b906c401808",
           "preResizeRgbaSha256": "1136e3e2042e623c4f7ffa29f8a3d3fe5fe0e684bf72635f2204f8de95279891",
-          "rgbaSha256": "a467986f98d7ad5383ee3c06afa706f18c3b70547f06b3f0d9f45f640f10737e",
-          "visiblePixels": 52437,
-          "opaquePixels": 46857,
+          "rgbaSha256": "70cafaea5a2fe54bcba621a5f713aaca4829ce5dc14e23f36bb63ce1d78cfdcf",
+          "visiblePixels": 52725,
+          "opaquePixels": 36932,
           "groundExclusive": 348,
-          "partialAlphaPixels": 5580,
+          "partialAlphaPixels": 15793,
           "sourceGreenBackgroundPixelsRemoved": 188587,
           "sourceNeutralCorePixelsPreserved": 70491
         },
@@ -167,6 +217,16 @@
             "y": 504,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 271,
+            "edgeNearChest": 263,
+            "fullness": 8
+          },
+          "hip": {
+            "upper": 97,
+            "lower": 75,
+            "maxInset": 4.4
           },
           "sourceCellSize": 512,
           "padding": {
@@ -180,11 +240,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "90c088b2c1050c119e7aa98fb12c3bf5e8ecbd8ba20caa1cfced4b38e840682a",
           "preResizeRgbaSha256": "7b14b830ff27429d7879f55ebc0bbdc616699af0a5cff848910eb18508881f7b",
-          "rgbaSha256": "60bea0141f89dcb493891359122eb621a690a1986087647501df44fc2d606c34",
-          "visiblePixels": 49989,
-          "opaquePixels": 44908,
+          "rgbaSha256": "9873cd41e186b60af1e88ea5fad9bb5709e21faab62e04544e53eb4109bb541b",
+          "visiblePixels": 48890,
+          "opaquePixels": 34978,
           "groundExclusive": 349,
-          "partialAlphaPixels": 5081,
+          "partialAlphaPixels": 13912,
           "sourceGreenBackgroundPixelsRemoved": 191929,
           "sourceNeutralCorePixelsPreserved": 67618
         },
@@ -195,6 +255,16 @@
             "y": 504,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 271,
+            "edgeNearChest": 265,
+            "fullness": 6
+          },
+          "hip": {
+            "upper": 95,
+            "lower": 88,
+            "maxInset": 3.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -208,11 +278,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "7b51e7ab195944d07c437e4c9d829c518f025be5306ddf5a9a2643b8754e8a36",
           "preResizeRgbaSha256": "af8a7bc2a22fa55491f4d678887f0bd7ca6a729865f3227c31204e9f5740a921",
-          "rgbaSha256": "d2b2f2a8ed9ce22a28bc33134eb84f1e2e93ff4aec340c1d48dd8b3435d1e74a",
-          "visiblePixels": 48965,
-          "opaquePixels": 44113,
+          "rgbaSha256": "492beec3070c88e19d447cbf9c9f4fb98f665f80f8ba4757d37694008b42a55f",
+          "visiblePixels": 48720,
+          "opaquePixels": 34526,
           "groundExclusive": 349,
-          "partialAlphaPixels": 4852,
+          "partialAlphaPixels": 14194,
           "sourceGreenBackgroundPixelsRemoved": 193347,
           "sourceNeutralCorePixelsPreserved": 66359
         },
@@ -223,6 +293,16 @@
             "y": 504,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 272,
+            "edgeNearChest": 266,
+            "fullness": 6
+          },
+          "hip": {
+            "upper": 86,
+            "lower": 88,
+            "maxInset": 1.5
           },
           "sourceCellSize": 512,
           "padding": {
@@ -236,11 +316,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "37534e77da2a308f6cda3ec70f41889d098a3cc14b289014471be592515b3948",
           "preResizeRgbaSha256": "fa98fd826ea7924d1dc7dc6e7c08df25adb7d94de1bbdeba4ed73614b36f5ff1",
-          "rgbaSha256": "691af45fe6a13b07380aa9cf8fb7923503d5cda9afcb4e1217edf6d408353852",
-          "visiblePixels": 53524,
-          "opaquePixels": 47730,
+          "rgbaSha256": "27c79aead2b67ba92d394ca7a5696560b97f01c038dd69bc61da2f8b03261130",
+          "visiblePixels": 52480,
+          "opaquePixels": 36351,
           "groundExclusive": 349,
-          "partialAlphaPixels": 5794,
+          "partialAlphaPixels": 16129,
           "sourceGreenBackgroundPixelsRemoved": 187163,
           "sourceNeutralCorePixelsPreserved": 71912
         }
@@ -272,6 +352,16 @@
             "width": 512,
             "height": 512
           },
+          "abdomen": {
+            "edgeNearHip": 264,
+            "edgeNearChest": 251,
+            "fullness": 13
+          },
+          "hip": {
+            "upper": 93,
+            "lower": 67,
+            "maxInset": 9.4
+          },
           "sourceCellSize": 512,
           "padding": {
             "right": 0,
@@ -284,11 +374,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "e0a83936d1026bd5bcaa360861d33122cdf8ee59c084fd0771d06165d34fc3a5",
           "preResizeRgbaSha256": "9737e1b3edcb7b9c81a2635b9b8ad00c6aae2191bcb4c29c0f77c2f02acd7d1c",
-          "rgbaSha256": "1fe479fac2d39e69065680b3c579510c125e9ca54bb52179dd7b49f53345e07e",
-          "visiblePixels": 46807,
-          "opaquePixels": 41003,
+          "rgbaSha256": "883846160c01af162d3322cceca4901c96cea1daf27aff555300347de3088f5e",
+          "visiblePixels": 47958,
+          "opaquePixels": 31626,
           "groundExclusive": 346,
-          "partialAlphaPixels": 5804,
+          "partialAlphaPixels": 16332,
           "sourceGreenBackgroundPixelsRemoved": 196892,
           "sourceNeutralCorePixelsPreserved": 62536
         },
@@ -299,6 +389,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 264,
+            "edgeNearChest": 250,
+            "fullness": 14
+          },
+          "hip": {
+            "upper": 92,
+            "lower": 90,
+            "maxInset": 0
           },
           "sourceCellSize": 512,
           "padding": {
@@ -312,11 +412,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "4858b1a95f1dc349a4b2f702c9ed3b315f84ea8318a63ca648c593f21fe228e9",
           "preResizeRgbaSha256": "55be6f80ed92bac4eb82ca52d4de0d8e973519fa06b87c9393ed912d5281792d",
-          "rgbaSha256": "41db145e81e5bf154bbbd9f7e28f800ea84b8cad819c5d771dbfe9d05dd5e450",
-          "visiblePixels": 46071,
-          "opaquePixels": 40429,
+          "rgbaSha256": "a68510fd21aa5a1d36384800b8deefdd9adcf4608ab0b70f72e7ef61ca8d0f00",
+          "visiblePixels": 44760,
+          "opaquePixels": 30923,
           "groundExclusive": 345,
-          "partialAlphaPixels": 5642,
+          "partialAlphaPixels": 13837,
           "sourceGreenBackgroundPixelsRemoved": 197882,
           "sourceNeutralCorePixelsPreserved": 61590
         },
@@ -327,6 +427,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 263,
+            "edgeNearChest": 249,
+            "fullness": 14
+          },
+          "hip": {
+            "upper": 98,
+            "lower": 98,
+            "maxInset": 1
           },
           "sourceCellSize": 512,
           "padding": {
@@ -340,11 +450,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "96b0cd4d4b6d22e9e98b7ed985c7ce8fc061d1cfe932a6802912df9ac6b5e0f6",
           "preResizeRgbaSha256": "7ac250cb85482e0d2f7bfa66e760b68218191d9e1d1163e0f90d74bb1347f493",
-          "rgbaSha256": "fdda33dedcbf6b40dc8a5708a68915715b913be25b45dc5ccb32658a715da797",
-          "visiblePixels": 44611,
-          "opaquePixels": 39490,
+          "rgbaSha256": "e43a6475142901bf2687ef9184077fdd597feab4af0690bb05897899c79e891d",
+          "visiblePixels": 44211,
+          "opaquePixels": 30450,
           "groundExclusive": 349,
-          "partialAlphaPixels": 5121,
+          "partialAlphaPixels": 13761,
           "sourceGreenBackgroundPixelsRemoved": 199752,
           "sourceNeutralCorePixelsPreserved": 59935
         },
@@ -355,6 +465,16 @@
             "y": 21,
             "width": 512,
             "height": 512
+          },
+          "abdomen": {
+            "edgeNearHip": 270,
+            "edgeNearChest": 251,
+            "fullness": 19
+          },
+          "hip": {
+            "upper": 97,
+            "lower": 90,
+            "maxInset": 2.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -368,11 +488,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "8a9f87b67009cdc68d614ca57f4ed9f832912d0e0812dec64a1eb57a95de4a8e",
           "preResizeRgbaSha256": "74417607d68864a44b80b1cc10a12c9b0962a5b31acddce3fe38aa8de7e474ad",
-          "rgbaSha256": "bc2b5232026590640e3c247ef28c139a876caec01ef3ce5dd0aeae624f187a7b",
-          "visiblePixels": 45621,
-          "opaquePixels": 40026,
-          "groundExclusive": 348,
-          "partialAlphaPixels": 5595,
+          "rgbaSha256": "c9e055204ba809bfddeb32fef67933483424ffe853d7c075843e2cf6c74541a4",
+          "visiblePixels": 46781,
+          "opaquePixels": 31374,
+          "groundExclusive": 346,
+          "partialAlphaPixels": 15407,
           "sourceGreenBackgroundPixelsRemoved": 198504,
           "sourceNeutralCorePixelsPreserved": 60912
         },
@@ -383,6 +503,16 @@
             "y": 501,
             "width": 512,
             "height": 511
+          },
+          "abdomen": {
+            "edgeNearHip": 263,
+            "edgeNearChest": 248,
+            "fullness": 15
+          },
+          "hip": {
+            "upper": 97,
+            "lower": 76,
+            "maxInset": 5.7
           },
           "sourceCellSize": 512,
           "padding": {
@@ -396,11 +526,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "07552c35e8c600ec35f60acbb315e7e0201a6e9d19735c900ba8f757b3fe1e39",
           "preResizeRgbaSha256": "a596841c84f2a45199dd8bea3036cee3869647354c5a2f1ef31702a66f3e1112",
-          "rgbaSha256": "1e4b25c03b551245677a33d30a43f9f322cb6e942e6e9ab2f93037c5947397b7",
-          "visiblePixels": 46621,
-          "opaquePixels": 40809,
+          "rgbaSha256": "0f38a92b21408577f182d1f790841d8d4b387dc3e5bee6cb450a20c63b930a74",
+          "visiblePixels": 47454,
+          "opaquePixels": 31683,
           "groundExclusive": 345,
-          "partialAlphaPixels": 5812,
+          "partialAlphaPixels": 15771,
           "sourceGreenBackgroundPixelsRemoved": 196690,
           "sourceNeutralCorePixelsPreserved": 62271
         },
@@ -411,6 +541,16 @@
             "y": 501,
             "width": 512,
             "height": 511
+          },
+          "abdomen": {
+            "edgeNearHip": 263,
+            "edgeNearChest": 247,
+            "fullness": 16
+          },
+          "hip": {
+            "upper": 97,
+            "lower": 90,
+            "maxInset": 0.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -424,11 +564,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "c6ca2bbb18cfb9656df1b8200d9e5c442984127b1ade252d7a9375d0173f9ebc",
           "preResizeRgbaSha256": "157b9ae1303d7ee393e9b2267bcc3e92412e86e53da3a7765474f4f8ecfa929b",
-          "rgbaSha256": "daca46af31f3bbf7b46c2a478372996ddecbdd24cc07c3f3e39b74c785f963ec",
-          "visiblePixels": 44313,
-          "opaquePixels": 39111,
+          "rgbaSha256": "d9e3c3385c05270c2fe83f4735e6bbff0d039dce345a5be5c0a9239ffe7cff81",
+          "visiblePixels": 43026,
+          "opaquePixels": 30238,
           "groundExclusive": 348,
-          "partialAlphaPixels": 5202,
+          "partialAlphaPixels": 12788,
           "sourceGreenBackgroundPixelsRemoved": 199813,
           "sourceNeutralCorePixelsPreserved": 59451
         },
@@ -439,6 +579,16 @@
             "y": 501,
             "width": 512,
             "height": 511
+          },
+          "abdomen": {
+            "edgeNearHip": 261,
+            "edgeNearChest": 247,
+            "fullness": 14
+          },
+          "hip": {
+            "upper": 98,
+            "lower": 95,
+            "maxInset": 2.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -452,11 +602,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "a897639c38668d295bf5479dd6c2c4ab79e666a5f9713ace3a144bb644c738cf",
           "preResizeRgbaSha256": "c942daba6697965885668423fb3610157991490832284903bf25c8897d944f93",
-          "rgbaSha256": "e3531e1af148d7836cf10e9fb51ef1b578c892d1c8bb634903dd07bd8a050f04",
-          "visiblePixels": 42457,
-          "opaquePixels": 37798,
+          "rgbaSha256": "8f70e740374ef8768ded140a1b89f2289c41e63caa47b53eebc407324a660f9d",
+          "visiblePixels": 43986,
+          "opaquePixels": 29931,
           "groundExclusive": 346,
-          "partialAlphaPixels": 4659,
+          "partialAlphaPixels": 14055,
           "sourceGreenBackgroundPixelsRemoved": 199685,
           "sourceNeutralCorePixelsPreserved": 59449
         },
@@ -467,6 +617,16 @@
             "y": 501,
             "width": 512,
             "height": 511
+          },
+          "abdomen": {
+            "edgeNearHip": 263,
+            "edgeNearChest": 249,
+            "fullness": 14
+          },
+          "hip": {
+            "upper": 92,
+            "lower": 85,
+            "maxInset": 4.2
           },
           "sourceCellSize": 512,
           "padding": {
@@ -480,11 +640,11 @@
           "scale": 0.830078125,
           "cropRgbSha256": "7e7ef9544c4dc52ac143b01fa62fcb4c2c7e9c7a6f36f80ff4ff1a299d25d04d",
           "preResizeRgbaSha256": "a632a1fe932f6468be5e59b0bd139d797d730a667b5ec379303b323feb6509a6",
-          "rgbaSha256": "f49c55326976c1eb87e948799b82967964b65557695567ea1b7bbdfb5d449860",
-          "visiblePixels": 47073,
-          "opaquePixels": 41313,
+          "rgbaSha256": "c222d7c345403b4f4e2b659b7a2e6de72e2507c25e4737a3bec64f7e64d42e20",
+          "visiblePixels": 47476,
+          "opaquePixels": 31346,
           "groundExclusive": 345,
-          "partialAlphaPixels": 5760,
+          "partialAlphaPixels": 16130,
           "sourceGreenBackgroundPixelsRemoved": 196010,
           "sourceNeutralCorePixelsPreserved": 62957
         }
@@ -493,10 +653,11 @@
   ],
   "walkingFramesPerCat": 8,
   "restFramesPerCat": 6,
-  "baseFramesPerCat": 14,
+  "typingFramesPerCat": 1,
+  "baseFramesPerCat": 15,
   "runPosesPerCat": 16,
-  "totalEmbeddedPoses": 60,
-  "walkSource": "2026-09-14 JPEG sheets and the authored Onyankopon F07 whole-frame revision",
+  "totalEmbeddedPoses": 62,
+  "walkSource": "Original JPEGs and two registered eight-pose full-body walking sheets",
   "originalSourceBytesVerified": true,
   "sourceCropRgbPreservedBeforeResize": true,
   "exactPreResizeSourceRgbPixels": 4192256,
@@ -508,27 +669,156 @@
   "transformedRgbaPixelsChecked": 2890000,
   "transformedRgbaMismatches": 0,
   "sourceFrameOrderVerified": true,
-  "originalSheetFramesUsed": 15,
-  "revisedWholeFramesUsed": 1,
+  "originalSheetFramesUsed": 0,
+  "revisedWholeFramesUsed": 16,
   "wholeWalkDrawingsVerifiedPerCat": 8,
-  "revisedHindPaw": {
-    "previous": {
-      "x": 99.5,
-      "y": 336
+  "hindPawTracks": {
+    "yuri": {
+      "near": [
+        {
+          "x": 138.5,
+          "y": 343
+        },
+        {
+          "x": 129,
+          "y": 343
+        },
+        {
+          "x": 118.5,
+          "y": 343
+        },
+        {
+          "x": 111,
+          "y": 345
+        },
+        {
+          "x": 106,
+          "y": 344
+        },
+        {
+          "x": 107.5,
+          "y": 329
+        },
+        {
+          "x": 137,
+          "y": 331
+        },
+        {
+          "x": 149,
+          "y": 343
+        }
+      ],
+      "far": [
+        {
+          "x": 93,
+          "y": 336
+        },
+        {
+          "x": 96.5,
+          "y": 322
+        },
+        {
+          "x": 126.5,
+          "y": 324
+        },
+        {
+          "x": 140.5,
+          "y": 338
+        },
+        {
+          "x": 134,
+          "y": 338
+        },
+        {
+          "x": 123,
+          "y": 338
+        },
+        {
+          "x": 114,
+          "y": 338
+        },
+        {
+          "x": 102,
+          "y": 338
+        }
+      ]
     },
-    "revised": {
-      "x": 171.6,
-      "y": 326
-    },
-    "advance": 72.1,
-    "clearance": 11,
-    "yuriClearance": 12
+    "onyankopon": {
+      "near": [
+        {
+          "x": 169,
+          "y": 341
+        },
+        {
+          "x": 145,
+          "y": 341
+        },
+        {
+          "x": 122.5,
+          "y": 341
+        },
+        {
+          "x": 100,
+          "y": 341
+        },
+        {
+          "x": 77,
+          "y": 338
+        },
+        {
+          "x": 122.5,
+          "y": 318
+        },
+        {
+          "x": 169.5,
+          "y": 326
+        },
+        {
+          "x": 192,
+          "y": 341
+        }
+      ],
+      "far": [
+        {
+          "x": 73,
+          "y": 334
+        },
+        {
+          "x": 112.5,
+          "y": 313
+        },
+        {
+          "x": 165.5,
+          "y": 321
+        },
+        {
+          "x": 185,
+          "y": 336
+        },
+        {
+          "x": 163,
+          "y": 336
+        },
+        {
+          "x": 142,
+          "y": 336
+        },
+        {
+          "x": 117.5,
+          "y": 336
+        },
+        {
+          "x": 96,
+          "y": 336
+        }
+      ]
+    }
   },
   "connectedWalkSilhouettesVerified": true,
-  "visiblePixels": 774014,
+  "visiblePixels": 769995,
   "greenBackgroundPixelsRemoved": 3106669,
   "neutralCorePixelsPreserved": 1042432,
-  "partialAlphaPixels": 86763,
+  "partialAlphaPixels": 237777,
   "paddingPixels": 2048,
   "discardedBackgroundPixels": 102400,
   "reusedBackgroundPixels": 124928,
@@ -540,17 +830,17 @@
   "cellSize": 425,
   "alphaEstimated": true,
   "alphaGroundTruthAvailable": false,
-  "embeddedAssetBytesVerified": 11134279,
+  "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11178496,
-  "exeSha256": "cac4885f94889dcd5bc314b1bfc12acd78b4e2216688761169042dd0e197a40f",
+  "exeBytes": 11566592,
+  "exeSha256": "95146b7a7e5f586aee09f1d4f8977fe37ec760e87877885b21d609718a24e182",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "windowsDesktopLaunchTested": false,
+  "windowsDesktopLaunchTested": true,
   "windowsCpuMeasured": false,
   "preservedFromV190": {
     "result": "PASS",
@@ -565,11 +855,11 @@
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.11.5",
-    "fileVersion": "1.11.5.0",
+    "productVersion": "1.12.1",
+    "fileVersion": "1.12.1.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
-    "embeddedImageCount": 60,
+    "embeddedImageCount": 62,
     "runtimeVersionLabelsPresent": true,
     "embeddedIconSizesVerified": [
       16,
@@ -583,5 +873,69 @@
       256
     ],
     "windowsExplorerTested": false
+  },
+  "ordinaryWalkRestoredFrom": "1.11.8",
+  "restoredBundleSha256": "db01c157ec3118eea887034405e8a875cb0e4c0ec1d33dc8c10a23959cfbfa1e",
+  "walkPngFilesIdenticalToV1118": 16,
+  "windowsDesktopWalkSmoke": {
+    "displayPixels": 224,
+    "pace": "normal",
+    "isolatedDesktop": true,
+    "cats": {
+      "yuri": {
+        "walkFrames": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "walkTravel": 107
+      },
+      "onyankopon": {
+        "walkFrames": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "walkTravel": 250
+      }
+    }
   }
 }

@@ -67,9 +67,9 @@
           "maxY": 414
         },
         "sourceGroundExclusive": 415,
-        "visiblePixels": 54090,
-        "opaquePixels": 48262,
-        "partialAlphaPixels": 5828,
+        "visiblePixels": 53733,
+        "opaquePixels": 37059,
+        "partialAlphaPixels": 16674,
         "bounds": {
           "minX": 29,
           "minY": 57,
@@ -77,7 +77,13 @@
           "maxY": 346
         },
         "groundExclusive": 347,
-        "rgbaSha256": "4ca1e586cc636bea1afb139c4a150f5e7d431954ce8bf7e0e6ecc98f5a4abec2"
+        "rgbaSha256": "f7dba5458d6e6e0f624637ae52227cd29efe43fed48404f7b6975169e55b22fc",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 0,
+          "sheetRgbaSha256": "4ca1e586cc636bea1afb139c4a150f5e7d431954ce8bf7e0e6ecc98f5a4abec2"
+        }
       },
       {
         "frame": 2,
@@ -113,9 +119,9 @@
           "maxY": 414
         },
         "sourceGroundExclusive": 415,
-        "visiblePixels": 50370,
-        "opaquePixels": 45019,
-        "partialAlphaPixels": 5351,
+        "visiblePixels": 49007,
+        "opaquePixels": 34711,
+        "partialAlphaPixels": 14296,
         "bounds": {
           "minX": 32,
           "minY": 57,
@@ -123,7 +129,13 @@
           "maxY": 346
         },
         "groundExclusive": 347,
-        "rgbaSha256": "a3ffd952d362ea3dfc996660435a2bd3e4db2ddf641f357f2f4f9ae5f837bc9e"
+        "rgbaSha256": "6ffbad345532dbecb701e11f93b8240ad8a1b155576fbe0519ff9a3e9ad9b39e",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 1,
+          "sheetRgbaSha256": "a3ffd952d362ea3dfc996660435a2bd3e4db2ddf641f357f2f4f9ae5f837bc9e"
+        }
       },
       {
         "frame": 3,
@@ -159,9 +171,9 @@
           "maxY": 414
         },
         "sourceGroundExclusive": 415,
-        "visiblePixels": 49004,
-        "opaquePixels": 43977,
-        "partialAlphaPixels": 5027,
+        "visiblePixels": 47393,
+        "opaquePixels": 34390,
+        "partialAlphaPixels": 13003,
         "bounds": {
           "minX": 22,
           "minY": 57,
@@ -169,7 +181,13 @@
           "maxY": 346
         },
         "groundExclusive": 347,
-        "rgbaSha256": "24000fe01f250cf241579203c85cd0e8a2d80ded18dbbfba91ae16cbac73a2b9"
+        "rgbaSha256": "34491aff4bcb21e3c9915001ce402f931d5713606c3357d007f97b7c8978614d",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 2,
+          "sheetRgbaSha256": "24000fe01f250cf241579203c85cd0e8a2d80ded18dbbfba91ae16cbac73a2b9"
+        }
       },
       {
         "frame": 4,
@@ -205,9 +223,9 @@
           "maxY": 414
         },
         "sourceGroundExclusive": 415,
-        "visiblePixels": 52061,
-        "opaquePixels": 46406,
-        "partialAlphaPixels": 5655,
+        "visiblePixels": 51395,
+        "opaquePixels": 35700,
+        "partialAlphaPixels": 15695,
         "bounds": {
           "minX": 16,
           "minY": 63,
@@ -215,7 +233,13 @@
           "maxY": 346
         },
         "groundExclusive": 347,
-        "rgbaSha256": "38840eff37e65d863bd442003bdcf6cfa2f0e28f4a67cdceda062c3ecacb8b1a"
+        "rgbaSha256": "8fb7e3e9f12f738ff7d7c2f450ef900c1906db1fae6569d21bf9c71585ee8d31",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 3,
+          "sheetRgbaSha256": "38840eff37e65d863bd442003bdcf6cfa2f0e28f4a67cdceda062c3ecacb8b1a"
+        }
       },
       {
         "frame": 5,
@@ -251,9 +275,9 @@
           "maxY": 415
         },
         "sourceGroundExclusive": 416,
-        "visiblePixels": 52437,
-        "opaquePixels": 46857,
-        "partialAlphaPixels": 5580,
+        "visiblePixels": 52725,
+        "opaquePixels": 36932,
+        "partialAlphaPixels": 15793,
         "bounds": {
           "minX": 27,
           "minY": 64,
@@ -261,7 +285,13 @@
           "maxY": 347
         },
         "groundExclusive": 348,
-        "rgbaSha256": "a467986f98d7ad5383ee3c06afa706f18c3b70547f06b3f0d9f45f640f10737e"
+        "rgbaSha256": "70cafaea5a2fe54bcba621a5f713aaca4829ce5dc14e23f36bb63ce1d78cfdcf",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 4,
+          "sheetRgbaSha256": "a467986f98d7ad5383ee3c06afa706f18c3b70547f06b3f0d9f45f640f10737e"
+        }
       },
       {
         "frame": 6,
@@ -297,9 +327,9 @@
           "maxY": 417
         },
         "sourceGroundExclusive": 418,
-        "visiblePixels": 49989,
-        "opaquePixels": 44908,
-        "partialAlphaPixels": 5081,
+        "visiblePixels": 48890,
+        "opaquePixels": 34978,
+        "partialAlphaPixels": 13912,
         "bounds": {
           "minX": 24,
           "minY": 61,
@@ -307,7 +337,13 @@
           "maxY": 348
         },
         "groundExclusive": 349,
-        "rgbaSha256": "60bea0141f89dcb493891359122eb621a690a1986087647501df44fc2d606c34"
+        "rgbaSha256": "9873cd41e186b60af1e88ea5fad9bb5709e21faab62e04544e53eb4109bb541b",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 5,
+          "sheetRgbaSha256": "60bea0141f89dcb493891359122eb621a690a1986087647501df44fc2d606c34"
+        }
       },
       {
         "frame": 7,
@@ -343,9 +379,9 @@
           "maxY": 417
         },
         "sourceGroundExclusive": 418,
-        "visiblePixels": 48965,
-        "opaquePixels": 44113,
-        "partialAlphaPixels": 4852,
+        "visiblePixels": 48720,
+        "opaquePixels": 34526,
+        "partialAlphaPixels": 14194,
         "bounds": {
           "minX": 22,
           "minY": 62,
@@ -353,7 +389,13 @@
           "maxY": 348
         },
         "groundExclusive": 349,
-        "rgbaSha256": "d2b2f2a8ed9ce22a28bc33134eb84f1e2e93ff4aec340c1d48dd8b3435d1e74a"
+        "rgbaSha256": "492beec3070c88e19d447cbf9c9f4fb98f665f80f8ba4757d37694008b42a55f",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 6,
+          "sheetRgbaSha256": "d2b2f2a8ed9ce22a28bc33134eb84f1e2e93ff4aec340c1d48dd8b3435d1e74a"
+        }
       },
       {
         "frame": 8,
@@ -389,9 +431,9 @@
           "maxY": 416
         },
         "sourceGroundExclusive": 417,
-        "visiblePixels": 53524,
-        "opaquePixels": 47730,
-        "partialAlphaPixels": 5794,
+        "visiblePixels": 52480,
+        "opaquePixels": 36351,
+        "partialAlphaPixels": 16129,
         "bounds": {
           "minX": 19,
           "minY": 61,
@@ -399,7 +441,13 @@
           "maxY": 348
         },
         "groundExclusive": 349,
-        "rgbaSha256": "691af45fe6a13b07380aa9cf8fb7923503d5cda9afcb4e1217edf6d408353852"
+        "rgbaSha256": "27c79aead2b67ba92d394ca7a5696560b97f01c038dd69bc61da2f8b03261130",
+        "artwork": {
+          "file": "walk/yuri_cycle.png",
+          "sha256": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+          "slot": 7,
+          "sheetRgbaSha256": "691af45fe6a13b07380aa9cf8fb7923503d5cda9afcb4e1217edf6d408353852"
+        }
       }
     ],
     "order": "row-major: F01..F08",
@@ -419,7 +467,7 @@
     "preResizeRgbPreserved": true,
     "sourceRgbPreserved": false,
     "rgbModified": true,
-    "rgbModificationNote": "Decoded source RGB is copied exactly during crop/keying; alpha-aware uniform spatial resampling changes runtime RGB. No recoloring or green de-spill is applied.",
+    "rgbModificationNote": "Decoded source RGB is copied exactly during crop/keying; the resized reference is recorded separately from the finished full-body artwork.",
     "alphaMethod": "Before resizing, alpha-only green chroma key: excess = G - max(R,B); preserve source alpha at excess <= 8, zero at >= 40, linear coverage between. Decoded source RGB stays unchanged until the whole RGBA cell is uniformly resampled.",
     "alphaKey": {
       "excessOpaqueMax": 8,
@@ -504,9 +552,9 @@
           "maxY": 414
         },
         "sourceGroundExclusive": 415,
-        "visiblePixels": 46807,
-        "opaquePixels": 41003,
-        "partialAlphaPixels": 5804,
+        "visiblePixels": 47958,
+        "opaquePixels": 31626,
+        "partialAlphaPixels": 16332,
         "bounds": {
           "minX": 28,
           "minY": 59,
@@ -514,7 +562,13 @@
           "maxY": 345
         },
         "groundExclusive": 346,
-        "rgbaSha256": "1fe479fac2d39e69065680b3c579510c125e9ca54bb52179dd7b49f53345e07e"
+        "rgbaSha256": "883846160c01af162d3322cceca4901c96cea1daf27aff555300347de3088f5e",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 0,
+          "sheetRgbaSha256": "1fe479fac2d39e69065680b3c579510c125e9ca54bb52179dd7b49f53345e07e"
+        }
       },
       {
         "frame": 2,
@@ -550,9 +604,9 @@
           "maxY": 412
         },
         "sourceGroundExclusive": 413,
-        "visiblePixels": 46071,
-        "opaquePixels": 40429,
-        "partialAlphaPixels": 5642,
+        "visiblePixels": 44760,
+        "opaquePixels": 30923,
+        "partialAlphaPixels": 13837,
         "bounds": {
           "minX": 28,
           "minY": 58,
@@ -560,7 +614,13 @@
           "maxY": 344
         },
         "groundExclusive": 345,
-        "rgbaSha256": "41db145e81e5bf154bbbd9f7e28f800ea84b8cad819c5d771dbfe9d05dd5e450"
+        "rgbaSha256": "a68510fd21aa5a1d36384800b8deefdd9adcf4608ab0b70f72e7ef61ca8d0f00",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 1,
+          "sheetRgbaSha256": "41db145e81e5bf154bbbd9f7e28f800ea84b8cad819c5d771dbfe9d05dd5e450"
+        }
       },
       {
         "frame": 3,
@@ -596,9 +656,9 @@
           "maxY": 417
         },
         "sourceGroundExclusive": 418,
-        "visiblePixels": 44611,
-        "opaquePixels": 39490,
-        "partialAlphaPixels": 5121,
+        "visiblePixels": 44211,
+        "opaquePixels": 30450,
+        "partialAlphaPixels": 13761,
         "bounds": {
           "minX": 27,
           "minY": 57,
@@ -606,7 +666,13 @@
           "maxY": 348
         },
         "groundExclusive": 349,
-        "rgbaSha256": "fdda33dedcbf6b40dc8a5708a68915715b913be25b45dc5ccb32658a715da797"
+        "rgbaSha256": "e43a6475142901bf2687ef9184077fdd597feab4af0690bb05897899c79e891d",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 2,
+          "sheetRgbaSha256": "fdda33dedcbf6b40dc8a5708a68915715b913be25b45dc5ccb32658a715da797"
+        }
       },
       {
         "frame": 4,
@@ -642,17 +708,23 @@
           "maxY": 415
         },
         "sourceGroundExclusive": 416,
-        "visiblePixels": 45621,
-        "opaquePixels": 40026,
-        "partialAlphaPixels": 5595,
+        "visiblePixels": 46781,
+        "opaquePixels": 31374,
+        "partialAlphaPixels": 15407,
         "bounds": {
           "minX": 26,
           "minY": 59,
           "maxX": 393,
-          "maxY": 347
+          "maxY": 345
         },
-        "groundExclusive": 348,
-        "rgbaSha256": "bc2b5232026590640e3c247ef28c139a876caec01ef3ce5dd0aeae624f187a7b"
+        "groundExclusive": 346,
+        "rgbaSha256": "c9e055204ba809bfddeb32fef67933483424ffe853d7c075843e2cf6c74541a4",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 3,
+          "sheetRgbaSha256": "bc2b5232026590640e3c247ef28c139a876caec01ef3ce5dd0aeae624f187a7b"
+        }
       },
       {
         "frame": 5,
@@ -688,9 +760,9 @@
           "maxY": 412
         },
         "sourceGroundExclusive": 413,
-        "visiblePixels": 46621,
-        "opaquePixels": 40809,
-        "partialAlphaPixels": 5812,
+        "visiblePixels": 47454,
+        "opaquePixels": 31683,
+        "partialAlphaPixels": 15771,
         "bounds": {
           "minX": 24,
           "minY": 57,
@@ -698,7 +770,13 @@
           "maxY": 344
         },
         "groundExclusive": 345,
-        "rgbaSha256": "1e4b25c03b551245677a33d30a43f9f322cb6e942e6e9ab2f93037c5947397b7"
+        "rgbaSha256": "0f38a92b21408577f182d1f790841d8d4b387dc3e5bee6cb450a20c63b930a74",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 4,
+          "sheetRgbaSha256": "1e4b25c03b551245677a33d30a43f9f322cb6e942e6e9ab2f93037c5947397b7"
+        }
       },
       {
         "frame": 6,
@@ -734,9 +812,9 @@
           "maxY": 415
         },
         "sourceGroundExclusive": 416,
-        "visiblePixels": 44313,
-        "opaquePixels": 39111,
-        "partialAlphaPixels": 5202,
+        "visiblePixels": 43026,
+        "opaquePixels": 30238,
+        "partialAlphaPixels": 12788,
         "bounds": {
           "minX": 22,
           "minY": 58,
@@ -744,7 +822,13 @@
           "maxY": 347
         },
         "groundExclusive": 348,
-        "rgbaSha256": "daca46af31f3bbf7b46c2a478372996ddecbdd24cc07c3f3e39b74c785f963ec"
+        "rgbaSha256": "d9e3c3385c05270c2fe83f4735e6bbff0d039dce345a5be5c0a9239ffe7cff81",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 5,
+          "sheetRgbaSha256": "daca46af31f3bbf7b46c2a478372996ddecbdd24cc07c3f3e39b74c785f963ec"
+        }
       },
       {
         "frame": 7,
@@ -780,9 +864,9 @@
           "maxY": 413
         },
         "sourceGroundExclusive": 414,
-        "visiblePixels": 42457,
-        "opaquePixels": 37798,
-        "partialAlphaPixels": 4659,
+        "visiblePixels": 43986,
+        "opaquePixels": 29931,
+        "partialAlphaPixels": 14055,
         "bounds": {
           "minX": 23,
           "minY": 57,
@@ -790,10 +874,11 @@
           "maxY": 345
         },
         "groundExclusive": 346,
-        "rgbaSha256": "e3531e1af148d7836cf10e9fb51ef1b578c892d1c8bb634903dd07bd8a050f04",
+        "rgbaSha256": "8f70e740374ef8768ded140a1b89f2289c41e63caa47b53eebc407324a660f9d",
         "artwork": {
-          "file": "walk/onyankopon_f07.png",
-          "sha256": "f2431e17d2db5933e6bd555ae153072b4e69aaaa34fa1cae26d8324b043f07a8",
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 6,
           "sheetRgbaSha256": "feb29cb7a1b1d78d723258cb37a9ce50f40bc76b4ec948e8e2fac58c9583ef2c"
         }
       },
@@ -831,9 +916,9 @@
           "maxY": 412
         },
         "sourceGroundExclusive": 413,
-        "visiblePixels": 47073,
-        "opaquePixels": 41313,
-        "partialAlphaPixels": 5760,
+        "visiblePixels": 47476,
+        "opaquePixels": 31346,
+        "partialAlphaPixels": 16130,
         "bounds": {
           "minX": 24,
           "minY": 57,
@@ -841,7 +926,13 @@
           "maxY": 344
         },
         "groundExclusive": 345,
-        "rgbaSha256": "f49c55326976c1eb87e948799b82967964b65557695567ea1b7bbdfb5d449860"
+        "rgbaSha256": "c222d7c345403b4f4e2b659b7a2e6de72e2507c25e4737a3bec64f7e64d42e20",
+        "artwork": {
+          "file": "walk/onyankopon_cycle.png",
+          "sha256": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+          "slot": 7,
+          "sheetRgbaSha256": "f49c55326976c1eb87e948799b82967964b65557695567ea1b7bbdfb5d449860"
+        }
       }
     ],
     "order": "row-major: F01..F08",
@@ -861,7 +952,7 @@
     "preResizeRgbPreserved": true,
     "sourceRgbPreserved": false,
     "rgbModified": true,
-    "rgbModificationNote": "Decoded source RGB is copied exactly during crop/keying; alpha-aware uniform spatial resampling changes runtime RGB. No recoloring or green de-spill is applied.",
+    "rgbModificationNote": "Decoded source RGB is copied exactly during crop/keying; the resized reference is recorded separately from the finished full-body artwork.",
     "alphaMethod": "Before resizing, alpha-only green chroma key: excess = G - max(R,B); preserve source alpha at excess <= 8, zero at >= 40, linear coverage between. Decoded source RGB stays unchanged until the whole RGBA cell is uniformly resampled.",
     "alphaKey": {
       "excessOpaqueMax": 8,

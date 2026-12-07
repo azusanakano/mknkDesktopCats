@@ -96,8 +96,8 @@ def main() -> None:
     walk_header = (source_root / 'src' / 'reference_walk.h').read_text()
     walk_strides = {name: int(re.search(rf'#define {constant} (\d+)u', walk_header)[1])
                     for name, constant in [('yuri', 'REFERENCE_STRIDE'), ('onyankopon', 'ONYANKOPON_STRIDE')]}
-    if sprite_count != 8 or asset['framesPerCat'] != sprite_count + len(REST_ACTIONS):
-        raise ValueError('Expected eight walking frames and six restored poses')
+    if sprite_count != 8 or asset['framesPerCat'] != sprite_count + len(REST_ACTIONS) + asset['typingFramesPerCat']:
+        raise ValueError('Unexpected walking, resting or typing frame count')
     cats = {}
     for name in ('yuri', 'onyankopon'):
         report = reports[name]

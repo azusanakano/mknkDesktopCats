@@ -13,9 +13,9 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // production importer. JPEG source bytes remain exact; runtime RGB is resampled.
 const columnOrigins=[0,512,1024,1536],scale=n/sourceCell;
 const approved=[
-  {name:'yuri',sha256:'9d989f4a5198569387e402bdc47518928fd62902f97861d848a4e32da4be4e75',
+  {name:'yuri',drawingSha256:'313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37',sha256:'9d989f4a5198569387e402bdc47518928fd62902f97861d848a4e32da4be4e75',
     sourceWidth:2048,sourceHeight:1024,rowOrigins:[21,504],rowHeights:[512,512]},
-  {name:'onyankopon',sha256:'212a0fb69d8d926dbbc690d1a731e8a91266433d86be05c6c5a47cf8644dfb66',
+  {name:'onyankopon',drawingSha256:'bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119',sha256:'212a0fb69d8d926dbbc690d1a731e8a91266433d86be05c6c5a47cf8644dfb66',
     sourceWidth:2048,sourceHeight:1012,rowOrigins:[21,501],rowHeights:[512,511]}
 ];
 const imports=JSON.parse(fs.readFileSync(path.join(project,'build/assets/reference-import.json'),'utf8'));
@@ -23,11 +23,11 @@ const blob=fs.readFileSync(path.join(project,'build/assets/sprites.rle'));
 const exe=fs.readFileSync(path.join(project,'dist/mknkDesktopCats.exe'));
 assert(exe.indexOf(blob)>=0,'EXE does not contain the complete current asset bundle');
 assert(blob.subarray(0,4).toString()==='MKCT','Wrong RLE signature');
-assert([2,n,n,2,14,32].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
+assert([2,n,n,2,15,32].every((value,i)=>blob.readUInt32LE(4+i*4)===value),'Wrong RLE geometry or frame counts');
 function runtimeFrame(index) {
   let at=blob.readUInt32LE(28+index*8);
   const end=at+blob.readUInt32LE(32+index*8),out=Buffer.alloc(n*n*4);
-  assert(at>=28+60*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
+  assert(at>=28+62*8&&end<=blob.length&&end>at,'Invalid runtime frame range');
   let pixel=0;
   while(at<end) {
     const tag=blob[at++],count=tag&127;
@@ -60,44 +60,85 @@ function checkWalkSilhouette(rgba,label) {
   }
   assert(reached===visible,'Detached part in walking silhouette: '+label);
 }
-// Measure the centre of the lowest six opaque rows of each toe. Where the new
-// swing paw crosses the planted leg, use the changed pixels to distinguish it.
-function toePosition(rgba,left,right,previous) {
-  const pixels=[];
-  for(let y=302;y<349;y++) for(let x=left;x<right;x++) {
-    const p=(y*n+x)*4;
-    if(rgba[p+3]<128) continue;
-    if(previous && ![0,1,2,3].some(c=>Math.abs(rgba[p+c]-previous[p+c])>=24)) continue;
-    pixels.push({x,y});
+// Registration windows identify the two toes even where they partly overlap.
+const hindFeet={
+  yuri:{stride:48,near:[[139,343],[129,343],[119,343],[109,343],[99,341],[109,326],[134,330],[149,343]],
+    far:[[94,336],[96,321],[129,325],[144,338],[134,338],[124,338],[114,338],[104,338]]},
+  onyankopon:{stride:112,near:[[169,341],[146,341],[123,341],[100,341],[77,338],[117,315],[172,326],[192,341]],
+    far:[[72,333],[112,310],[167,321],[187,336],[164,336],[141,336],[118,336],[95,336]]}
+};
+function contact(rgba,[cx,cy]) {
+  const edge=[];
+  for(let x=cx-12;x<=cx+12;x++) for(let y=cy-6;y<=cy+4;y++) {
+    const p=(y*n+x)*4+3;
+    if(rgba[p]>=128&&rgba[p+n*4]<128&&rgba[p+n*8]<128) edge.push({x,y});
   }
-  assert(pixels.length>0,'Missing hind paw in F07');
-  const bottom=pixels.at(-1).y;
-  const toe=pixels.filter(pixel=>pixel.y>=bottom-5);
-  return {x:Math.round(10*toe.reduce((sum,pixel)=>sum+pixel.x,0)/toe.length)/10,y:bottom};
+  assert(edge.length,'Missing hind paw near '+[cx,cy]);
+  const y=Math.max(...edge.map(p=>p.y));
+  const toe=edge.filter(p=>p.y>=y-2);
+  return {x:toe.reduce((s,p)=>s+p.x,0)/toe.length,y};
 }
-function checkHindPaw(before,after,yuri) {
-  const previous=toePosition(before,20,137);
-  const revised=toePosition(after,143,196,before);
-  const ground=toePosition(before,139,205).y;
-  const yuriClearance=toePosition(yuri,130,205).y-toePosition(yuri,20,119).y;
-  const advance=Math.round((revised.x-previous.x)*10)/10;
-  assert(advance>=65&&advance<=85,'F07 swing paw should reach the arrow beside the planted hind leg');
-  assert(Math.abs(ground-revised.y-yuriClearance)<=3,'F07 swing-paw clearance differs from Yuri');
-  for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
-    const p=(y*n+x)*4;
-    if(x<78||x>191||y<211||y>338||(x>=133&&y>=329))
-      assert(before.readUInt32LE(p)===after.readUInt32LE(p),'F07 changed outside the hind leg or on the planted toes');
-    if(x>=75&&x<115&&y>=303&&y<338) assert(after[p+3]<128,'F07 retained the old dangling foot');
+function checkStride(feet,first,stride) {
+  const step=stride*n/(256*8);
+  const cycle=Array.from({length:8},(_,i)=>feet[(first+i)%8]);
+  for(let i=1;i<=4;i++) {
+    const a=cycle[i-1],b=cycle[i];
+    assert(Math.abs(b.x-a.x+step)<5,'Planted hind foot slides relative to desktop');
+    assert(Math.abs(b.y-cycle[0].y)<=3,'Supporting hind foot lost ground contact');
   }
-  return {previous,revised,advance,clearance:ground-revised.y,yuriClearance};
+  const [lift,reach,land]=[cycle[6],cycle[7],cycle[0]];
+  assert(lift.y<=land.y-8&&reach.y<=land.y-6,'Hind paw must lift and clear the ground');
+  assert(lift.x<reach.x&&reach.x<land.x,'Swinging hind foot reverses before landing');
+}
+// Trace the connected lower edge of the torso. Framing the relief against
+// the unchanged front of the abdomen makes the check follow the cat's pose.
+function bellyDepth(rgba,x) {
+  let edge=221;
+  while(edge<281&&rgba[(edge*n+x)*4+3]>=128) edge++;
+  return edge-1;
+}
+function checkBelly(rgba,name) {
+  const hip=bellyDepth(rgba,184), front=bellyDepth(rgba,216);
+  const fullness=hip-front;
+  const minimum=name==='yuri'?5:9;
+  assert(fullness>=minimum&&fullness<=25,'Lower belly clipped or too deep: '+name);
+  // The fill in front of the thigh must continue into the original flank.
+  for(let x=176;x<=200;x+=4) assert(bellyDepth(rgba,x)>=front,'Gap in the belly contour: '+name);
+  return {edgeNearHip:hip,edgeNearChest:front,fullness};
+}
+// Follow the outer edge of the hip between the rump and the upper shank.
+// Measure the largest inward excursion relative to the two edge anchors.
+function checkOuterHip(rgba,name,slot) {
+  function leftEdge(y) {
+    let x=0;
+    while(x<150&&rgba[(y*n+x)*4+3]<128) x++;
+    assert(x<150,'Missing outer hip: '+name);
+    return x;
+  }
+  const upper=leftEdge(203), lower=leftEdge(274);
+  let inset=0;
+  for(let y=215;y<=256;y++) {
+    const chord=upper+(lower-upper)*(y-203)/71;
+    inset=Math.max(inset,leftEdge(y)-chord);
+  }
+  // In F02 both reference silhouettes are nearly continuous at the joint.
+  assert(inset<=(slot===1?4:10),'Indentation at the back of the hip: '+name+' F'+(slot+1));
+  return {upper,lower,maxInset:Math.round(inset*10)/10};
 }
 let preResizePixels=0,transformedPixels=0,visibleTotal=0,greenBackgroundRemoved=0;
 let neutralCorePreserved=0,partialAlphaPixels=0,paddingPixels=0;
 let discardedBackgroundPixels=0,reusedBackgroundPixels=0;
 const cats=[];
-let yuriF07,revisedHindPaw;
+const hindPawTracks={};
 for(let catIndex=0;catIndex<approved.length;catIndex++) {
   const spec=approved[catIndex],{name,sourceWidth,sourceHeight,rowOrigins,rowHeights}=spec;
+  const drawingFile='walk/'+name+'_cycle.png';
+  const art=fs.readFileSync(path.join(project,'art_source',drawingFile));
+  assert(hash(art)===spec.drawingSha256,'Approved walking artwork changed: '+name);
+  const atlas=sharp(art);
+  const geometry=await atlas.metadata();
+  assert(geometry.width===4*n&&geometry.height===2*n&&geometry.channels===4,'Bad full-body atlas');
+  const feet={near:[],far:[]};
   const input=fs.readFileSync(path.join(project,'art_source/reference',name+'_walk_sheet.jpg'));
   assert(hash(input)===spec.sha256,'Original uploaded JPEG bytes changed: '+name);
   const {data:original,info}=await sharp(input).ensureAlpha().raw().toBuffer({resolveWithObject:true});
@@ -145,18 +186,29 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
     assert(greenRemoved>100000&&neutralPreserved>30000,'Missing source green background or solid fur core');
     const fromSheet=await sharp(keyed,{raw:{width:sourceCell,height:sourceCell,channels:4}})
       .resize(n,n,{kernel:'lanczos3'}).raw().toBuffer();
-    let expected=fromSheet;
-    if(name==='yuri'&&slot===6) yuriF07=fromSheet;
+    const expected=await atlas.clone().extract({left:col*n,top:row*n,width:n,height:n}).raw().toBuffer();
+    assert(record.artwork.file===drawingFile&&record.artwork.slot===slot&&
+      record.artwork.sha256===spec.drawingSha256&&record.artwork.sheetRgbaSha256===hash(fromSheet),
+      'Walking drawing provenance or frame order differs');
+    const abdomen=checkBelly(expected,name);
+    const hip=checkOuterHip(expected,name,slot);
+    for(const side of ['near','far']) feet[side].push(contact(expected,hindFeet[name][side][slot]));
     if(name==='onyankopon'&&slot===6) {
-      const file='walk/onyankopon_f07.png';
-      const bytes=fs.readFileSync(path.join(project,'art_source',file));
-      const digest='f2431e17d2db5933e6bd555ae153072b4e69aaaa34fa1cae26d8324b043f07a8';
-      assert(hash(bytes)===digest,'Unapproved F07 drawing');
-      assert(record.artwork?.file===file&&record.artwork.sha256===digest&&
-        record.artwork.sheetRgbaSha256===hash(fromSheet),'F07 drawing provenance differs');
-      expected=await sharp(bytes).raw().toBuffer();
-      revisedHindPaw=checkHindPaw(fromSheet,expected,yuriF07);
-    } else assert(!record.artwork,'Unexpected replacement walking frame');
+      // In the historical F07 the far leg is immediately behind these toes.
+      // Subtract the original sheet to isolate the approved near-paw edit.
+      const anchor=await sharp(path.join(project,'art_source/walk/onyankopon_f07.png')).raw().toBuffer();
+      const tip=[];
+      for(let y=302;y<349;y++) for(let x=143;x<196;x++) {
+        const p=(y*n+x)*4;
+        if(anchor[p+3]>=128&&[0,1,2,3].some(c=>Math.abs(anchor[p+c]-fromSheet[p+c])>=24))
+          tip.push({x,y});
+      }
+      const bottom=Math.max(...tip.map(p=>p.y));
+      const toes=tip.filter(p=>p.y>=bottom-5);
+      const center=toes.reduce((sum,p)=>sum+p.x,0)/toes.length;
+      const toe=feet.near[slot];
+      assert(Math.abs(toe.x-center)<5&&Math.abs(toe.y-bottom)<=2,'Lost the approved F07 reach');
+    }
     const {data:png,info:frameInfo}=await sharp(path.join(project,'build/assets/walk',`${name}_walk_${String(slot+1).padStart(2,'0')}.png`)).raw().toBuffer({resolveWithObject:true});
     assert(frameInfo.width===n&&frameInfo.height===n&&frameInfo.channels===4,'Wrong runtime walking PNG geometry');
     assert(record.rgbaSha256===hash(expected),'Approved full-frame RGBA differs');
@@ -165,12 +217,16 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
       const sheetAt=((row*n+y)*n*4+col*n)*4;
       assert(png.subarray(y*n*4,(y+1)*n*4).equals(sheet.subarray(sheetAt,sheetAt+n*4)),'PNG / contact sheet frame order mismatch');
     }
-    const raw=runtimeFrame(catIndex*14+slot);
+    const raw=runtimeFrame(catIndex*15+slot);
     let visible=0,bottom=0,partial=0,opaque=0;
     for(let pixel=0;pixel<n*n;pixel++) {
       const p=pixel*4,a=png[p+3],x=pixel%n,y=Math.floor(pixel/n);
       assert(raw[p]===Math.round(png[p+2]*a/255)&&raw[p+1]===Math.round(png[p+1]*a/255)
         &&raw[p+2]===Math.round(png[p]*a/255)&&raw[p+3]===a,'Walking PNG / embedded runtime RLE differs');
+      if(y<185||x>=227) {
+        assert(a===fromSheet[p+3],'Head, torso or foreleg silhouette changed');
+        if(a===255) assert(png.readUInt32LE(p)===fromSheet.readUInt32LE(p),'Fur outside the hindquarters changed');
+      }
       if(a){visible++;bottom=Math.max(bottom,y+1);if(a===255)opaque++;else partial++;}
       if(x===0||y===0||x===n-1||y===n-1)assert(a===0,'Foreground reaches runtime image boundary');
       transformedPixels++;
@@ -181,7 +237,7 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
     assert(record.visiblePixels===visible&&record.groundExclusive===bottom,'Import report measured visibility mismatch');
     visibleTotal+=visible;maximumBottom=Math.max(maximumBottom,bottom);partialAlphaPixels+=partial;
     catGreenRemoved+=greenRemoved;catNeutralPreserved+=neutralPreserved;
-    frames.push({frame:slot+1,crop,sourceCellSize:sourceCell,padding,resized:{width:n,height:n},scale,
+    frames.push({frame:slot+1,crop,abdomen,hip,sourceCellSize:sourceCell,padding,resized:{width:n,height:n},scale,
       cropRgbSha256:hash(cropRgb),preResizeRgbaSha256:hash(keyed),rgbaSha256:hash(png),
       visiblePixels:visible,opaquePixels:opaque,groundExclusive:bottom,partialAlphaPixels:partial,
       sourceGreenBackgroundPixelsRemoved:greenRemoved,sourceNeutralCorePixelsPreserved:neutralPreserved});
@@ -193,6 +249,9 @@ for(let catIndex=0;catIndex<approved.length;catIndex++) {
   assert(maximumBottom<=ground&&maximumBottom>=ground-3,'Unexpected maximum foreground bottom');
   assert(new Set(frames.map(f=>f.cropRgbSha256)).size===8,'Duplicate source frame');
   assert(new Set(frames.map(f=>f.rgbaSha256)).size===8,'Duplicate transformed frame');
+  checkStride(feet.near,7,hindFeet[name].stride);
+  checkStride(feet.far,3,hindFeet[name].stride);
+  hindPawTracks[name]=feet;
   greenBackgroundRemoved+=catGreenRemoved;neutralCorePreserved+=catNeutralPreserved;
   discardedBackgroundPixels+=catDiscarded;reusedBackgroundPixels+=catReused;
   cats.push({name,sourceSha256:spec.sha256,sourceWidth,sourceHeight,rowOrigins,rowHeights,
@@ -204,14 +263,14 @@ assert(version===JSON.parse(fs.readFileSync(path.join(project,'package.json'),'u
 for(const text of ['mknkDesktopCats','\\mknkDesktopCats','\\settings.ini','v'+version])
   assert(exe.includes(Buffer.from(text,'utf16le')),'Missing app identity/version: '+text);
 assert(partialAlphaPixels>0,'Expected smooth matte/resampled alpha edges');
-const report={result:'PASS',version,cats,walkingFramesPerCat:8,restFramesPerCat:6,baseFramesPerCat:14,
-  runPosesPerCat:16,totalEmbeddedPoses:60,
-  walkSource:'2026-09-14 JPEG sheets and the authored Onyankopon F07 whole-frame revision',originalSourceBytesVerified:true,
+const report={result:'PASS',version,cats,walkingFramesPerCat:8,restFramesPerCat:6,typingFramesPerCat:1,baseFramesPerCat:15,
+  runPosesPerCat:16,totalEmbeddedPoses:62,
+  walkSource:'Original JPEGs and two registered eight-pose full-body walking sheets',originalSourceBytesVerified:true,
   sourceCropRgbPreservedBeforeResize:true,exactPreResizeSourceRgbPixels:preResizePixels,preResizeSourceRgbMismatches:0,
   sourceUniformScale:scale,sourceCellSize:sourceCell,runtimeRgbResampled:true,resamplingKernel:'lanczos3',
   transformedRgbaPixelsChecked:transformedPixels,transformedRgbaMismatches:0,
-  sourceFrameOrderVerified:true,originalSheetFramesUsed:15,revisedWholeFramesUsed:1,wholeWalkDrawingsVerifiedPerCat:8,
-  revisedHindPaw,
+  sourceFrameOrderVerified:true,originalSheetFramesUsed:0,revisedWholeFramesUsed:16,wholeWalkDrawingsVerifiedPerCat:8,
+  hindPawTracks,
   connectedWalkSilhouettesVerified:true,
   visiblePixels:visibleTotal,greenBackgroundPixelsRemoved:greenBackgroundRemoved,neutralCorePixelsPreserved:neutralCorePreserved,
   partialAlphaPixels,paddingPixels,discardedBackgroundPixels,reusedBackgroundPixels,

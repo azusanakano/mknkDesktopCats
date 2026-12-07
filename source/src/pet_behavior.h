@@ -15,6 +15,7 @@ enum PetState {
 #define FRAME_PAW 11
 #define FRAME_JUMP 12
 #define FRAME_ALERT 13
+#define FRAME_TYPE 14
 #define JUMP_TICKS 40u
 
 /* A negative frame follows the walk clock. Chance is the percentage used
@@ -37,7 +38,7 @@ static const struct PetAction {
   [STATE_BOW]     = {FRAME_SIT,      40,   0,  3},
   [STATE_LOOK]    = {FRAME_SIT,      84,   0,  4},
   [STATE_REVIEW]  = {FRAME_SIT,      48,   0,  3},
-  [STATE_TYPE]    = {FRAME_PAW,      96,   0,  3}
+  [STATE_TYPE]    = {FRAME_TYPE,      96,   0,  3}
 };
 
 typedef struct PetBehavior {
