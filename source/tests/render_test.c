@@ -95,6 +95,33 @@ static BYTE* test_sprite(int frame) {
   return pixels;
 }
 
+static void check_heart_silhouette(Pet* pet) {
+  int size = pet->surfaceSize;
+  int scale = size == 288 ? 2 : 1;
+  int width = 17 * scale, left = size / 2 - width / 2;
+  int previousWidth = 0;
+  pet->loveTicks = 1;
+  render_pet(pet);
+  for (int y = 0; y < 13 * scale; y++) {
+    const BYTE* row = pet->pixels + ((8 + y) * size + left) * 4;
+    int spans = 0, painted = 0, previous = 0;
+    for (int x = 0; x < width; x++) {
+      /* The test sprite has the frame number in every green channel. */
+      int ink = row[x * 4 + 1] != pet->frame;
+      assert(ink == (row[(width - 1 - x) * 4 + 1] != pet->frame));
+      if (ink && !previous) spans++;
+      painted += ink;
+      previous = ink;
+    }
+    assert(spans == (y < 3 * scale ? 2 : 1));
+    if (y == 4 * scale) assert(painted == width);
+    if (y >= 5 * scale && y % scale == 0) assert(painted < previousWidth);
+    previousWidth = painted;
+  }
+  assert(previousWidth == scale);
+  pet->loveTicks = 0;
+}
+
 /* Put the RLE slot number in the first pixel of each frame. This checks
    the production loader and cache indexing independently of the atlas writer. */
 static void check_sprite_slots(void) {
@@ -152,6 +179,7 @@ int main(void) {
         assert(memcmp(cache + (y * size + x) * 4, source, 4) == 0);
       }
     }
+    check_heart_silhouette(&pet);
   }
   render_pet(&pet);
   int before = uploads, allocated = allocations;

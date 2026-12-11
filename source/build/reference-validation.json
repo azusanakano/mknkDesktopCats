@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "cats": [
     {
       "name": "yuri",
@@ -832,8 +832,8 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11566592,
-  "exeSha256": "95146b7a7e5f586aee09f1d4f8977fe37ec760e87877885b21d609718a24e182",
+  "exeBytes": 11563520,
+  "exeSha256": "96afadd8ce967e636d7659acd6bb2b61521df79b98046a98a91badc4a0afda97",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
@@ -845,7 +845,7 @@
   "preservedFromV190": {
     "result": "PASS",
     "logicFilesChecked": 6,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon",
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette",
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "ordinaryWalkClockUnchanged": true,
@@ -855,8 +855,8 @@
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.12.1",
-    "fileVersion": "1.12.1.0",
+    "productVersion": "1.12.2",
+    "fileVersion": "1.12.2.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,
@@ -877,65 +877,25 @@
   "ordinaryWalkRestoredFrom": "1.11.8",
   "restoredBundleSha256": "db01c157ec3118eea887034405e8a875cb0e4c0ec1d33dc8c10a23959cfbfa1e",
   "walkPngFilesIdenticalToV1118": 16,
-  "windowsDesktopWalkSmoke": {
-    "displayPixels": 224,
-    "pace": "normal",
+  "windowsDesktopHeartSmoke": {
+    "result": "PASS",
     "isolatedDesktop": true,
-    "cats": {
-      "yuri": {
-        "walkFrames": [
-          2,
-          3,
-          4,
-          5,
-          6,
-          7,
-          8,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6,
-          7,
-          8,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6,
-          7
-        ],
-        "walkTravel": 107
-      },
-      "onyankopon": {
-        "walkFrames": [
-          2,
-          3,
-          4,
-          5,
-          6,
-          7,
-          8,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6,
-          7,
-          8,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6,
-          7
-        ],
-        "walkTravel": 250
-      }
-    }
+    "displayPixels": [
+      176,
+      224,
+      288
+    ],
+    "cats": [
+      "yuri",
+      "onyankopon"
+    ],
+    "actions": [
+      "click",
+      "doubleClick"
+    ],
+    "windowCapturesChecked": 12,
+    "upperLobesSeparated": true,
+    "symmetricSilhouette": true,
+    "centeredTip": true
   }
 }

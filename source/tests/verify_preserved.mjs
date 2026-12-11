@@ -44,7 +44,7 @@ const unaffectedMain=existingSource('src/main.c')
   .replace(/static void render_pet\(Pet\* pet\) \{[\s\S]*?(?=static void get_work_area\()/, '')
   .replace('  unsigned int stride = pet->id == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;\n', '')
   .replace('reference_step_pixels(&pet->reference, (unsigned int)size, stride)', 'reference_step_pixels(&pet->reference, (unsigned int)size)');
-assert(hash(unaffectedMain)==='c839c98030897f4ce8ed54705757ed18c4ca1c0fd0c1394fd2b706533b134159',
+assert(hash(unaffectedMain)==='373b1d6cc841e301c949f21b800a1413a2bf0ce246a286eb29f20394844e443c',
   'main.c changed outside the approved rendering, timer, menu, stride, review or app icon setup');
 const behavior=existingSource('src/pet_behavior.h');
 const stableFunctions=['pet_behavior_random','pet_behavior_init','pet_behavior_moves','pet_behavior_jump_offset'];
@@ -73,7 +73,7 @@ for(const [file,expected] of Object.entries(baseline.restPng))
 const reportPath=path.join(project,'build/reference-validation.json');
 const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
 report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+2,
-  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
+  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette',restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
   allRestRgbaAndImportParametersUnchanged:true,ordinaryWalkClockUnchanged:true,ordinaryYuriWalkMovementUnchanged:true,
   settingsCodeUnchanged:true,jumpTrajectoryUnchanged:true};
 fs.writeFileSync(reportPath,JSON.stringify(report,null,2));

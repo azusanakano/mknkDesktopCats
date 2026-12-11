@@ -366,20 +366,33 @@ static void blend_pixel(BYTE* pixel, BYTE red, BYTE green, BYTE blue, BYTE alpha
 }
 
 static void draw_heart(Pet* pet, int centerX, int topY, int scale, BYTE red, BYTE green, BYTE blue) {
-  static const BYTE widths[13] = {5, 11, 15, 17, 17, 15, 13, 11, 9, 7, 5, 3, 1};
+  static const char shape[][18] = {
+    "..####.....####..",
+    ".######...######.",
+    "########.########",
+    "#################",
+    "#################",
+    ".###############.",
+    "..#############..",
+    "...###########...",
+    "....#########....",
+    ".....#######.....",
+    "......#####......",
+    ".......###.......",
+    "........#........"
+  };
+  int width = (int)sizeof(shape[0]) - 1;
+  int height = (int)(sizeof(shape) / sizeof(shape[0]));
   int size = pet->surfaceSize;
-  for (int row = 0; row < 13; row++) {
-    int width = widths[row] * scale;
-    int start = centerX - width / 2;
-    int y = topY + row * scale;
-    for (int yy = 0; yy < scale; yy++) {
-      int py = y + yy;
-      if (py < 0 || py >= size) continue;
-      for (int x = 0; x < width; x++) {
-        int px = start + x;
-        if (px < 0 || px >= size) continue;
-        blend_pixel(pet->pixels + ((SIZE_T)py * size + px) * 4u, red, green, blue, 232);
-      }
+  int left = centerX - width * scale / 2;
+  for (int y = 0; y < height * scale; y++) {
+    int py = topY + y;
+    if (py < 0 || py >= size) continue;
+    const char* row = shape[y / scale];
+    for (int x = 0; x < width * scale; x++) {
+      int px = left + x;
+      if (px < 0 || px >= size || row[x / scale] != '#') continue;
+      blend_pixel(pet->pixels + ((SIZE_T)py * size + px) * 4u, red, green, blue, 232);
     }
   }
 }
