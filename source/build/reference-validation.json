@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.12.2",
+  "version": "1.12.5",
   "cats": [
     {
       "name": "yuri",
@@ -832,31 +832,32 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11563520,
-  "exeSha256": "96afadd8ce967e636d7659acd6bb2b61521df79b98046a98a91badc4a0afda97",
+  "exeBytes": 11566080,
+  "exeSha256": "77372e7b7f38e9d5dbf458f3bb2bda4a3115a48afe346c14c50288bac666e770",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
     "normal": 1200,
     "fast": 800
   },
-  "windowsDesktopLaunchTested": true,
+  "windowsDesktopLaunchTested": false,
   "windowsCpuMeasured": false,
   "preservedFromV190": {
     "result": "PASS",
     "logicFilesChecked": 6,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette",
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks",
+    "preservedMainFunctionsFromV1124": 61,
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "ordinaryWalkClockUnchanged": true,
     "ordinaryYuriWalkMovementUnchanged": true,
-    "settingsCodeUnchanged": true,
+    "settingsKeysAndPathUnchanged": true,
     "jumpTrajectoryUnchanged": true
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.12.2",
-    "fileVersion": "1.12.2.0",
+    "productVersion": "1.12.5",
+    "fileVersion": "1.12.5.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,
@@ -873,29 +874,5 @@
       256
     ],
     "windowsExplorerTested": false
-  },
-  "ordinaryWalkRestoredFrom": "1.11.8",
-  "restoredBundleSha256": "db01c157ec3118eea887034405e8a875cb0e4c0ec1d33dc8c10a23959cfbfa1e",
-  "walkPngFilesIdenticalToV1118": 16,
-  "windowsDesktopHeartSmoke": {
-    "result": "PASS",
-    "isolatedDesktop": true,
-    "displayPixels": [
-      176,
-      224,
-      288
-    ],
-    "cats": [
-      "yuri",
-      "onyankopon"
-    ],
-    "actions": [
-      "click",
-      "doubleClick"
-    ],
-    "windowCapturesChecked": 12,
-    "upperLobesSeparated": true,
-    "symmetricSilhouette": true,
-    "centeredTip": true
   }
 }

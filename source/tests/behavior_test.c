@@ -38,7 +38,9 @@ int main(void) {
   }
   /* Jump is bounded, starts/finishes at the baseline, and leaves the painted
      body untouched: only an integer offset is returned to the window code. */
-  for (int size = 176; size <= 288; size += 56) {
+  const int sizes[] = {176, 224, 288};
+  for (unsigned int i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    int size = sizes[i];
     pet_behavior_begin(&b, STATE_JUMP);
     int peak = 0;
     for (unsigned int tick = 0; tick <= JUMP_TICKS; tick++) {

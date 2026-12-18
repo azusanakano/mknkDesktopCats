@@ -11,7 +11,27 @@ const sharp = require(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
 const side = 224;
 const frameBytes = side * side * 4;
 
-// Read the same premultiplied pixels that the executable embeds.
+// MKCT v2 stores 15 base poses and 16 running poses per cat. A corrupt
+// directory must not make the preview read another frame or ignore a gap.
+export function spriteReader(blob) {
+  const count = 62;
+  let next = 28 + count * 8;
+  if (blob.length < next || blob.toString('latin1', 0, 4) !== 'MKCT' ||
+      ![2, 425, 425, 2, 15, 32].every((v, i) => blob.readUInt32LE(4 + i * 4) === v))
+    throw new Error('Invalid sprite header');
+  for (let i = 0; i < count; i++) {
+    const start = blob.readUInt32LE(28 + i * 8), length = blob.readUInt32LE(32 + i * 8);
+    if (start !== next || !length || length > blob.length - next)
+      throw new Error('Invalid sprite range');
+    next += length;
+  }
+  if (next !== blob.length) throw new Error('Trailing sprite data');
+  return frame => {
+    if (!Number.isInteger(frame) || frame < 0 || frame >= count) throw new RangeError('Invalid frame');
+    return unpackFrame(blob, frame);
+  };
+}
+
 function unpackFrame(blob, frame) {
   const pixels = Buffer.alloc(425 * 425 * 4);
   let pos = blob.readUInt32LE(28 + 8 * frame);
@@ -20,7 +40,9 @@ function unpackFrame(blob, frame) {
   while (pos < end) {
     const tag = blob[pos++];
     const length = (tag & 127) * 4;
+    if (!length || dest + length > pixels.length) throw new Error('Invalid sprite run');
     if (!(tag & 128)) {
+      if (pos + length > end) throw new Error('Truncated sprite run');
       blob.copy(pixels, dest, pos, pos + length);
       pos += length;
     }
@@ -46,16 +68,20 @@ export async function buildGesturePreviews(project) {
     const windows = process.platform === 'win32';
     const helper = path.join(scratch, windows ? 'preview.exe' : 'preview');
     const source = path.resolve(project, 'tools/render_gesture_preview.c');
-    if (windows) execFileSync('cl.exe', ['/nologo', '/utf-8', '/O2', '/std:c11', source, '/Fe' + helper], {cwd: scratch});
-    else execFileSync(process.env.CC || 'cc', ['-std=c11', '-O2', source, '-o', helper], {cwd: scratch});
+    const compiler = process.env.CC || (windows ? 'cl.exe' : 'cc');
+    const flags = /^cl(\.exe)?$/i.test(path.basename(compiler))
+      ? ['/nologo', '/utf-8', '/O2', '/std:c11', source, '/Fe' + helper]
+      : ['-std=c11', '-O2', source, '-o', helper];
+    execFileSync(compiler, flags, {cwd: scratch, windowsHide: true});
     const blob = fs.readFileSync(path.join(project, 'build/assets/sprites.rle'));
+    const readFrame = spriteReader(blob);
     const frameCount = blob.readUInt32LE(20);
     const cats = [];
     for (const cat of [0, 1]) {
       const frames = [], indexByHash = new Map(), actions = {};
       const base = cat * frameCount;
-      const sit = unpackFrame(blob, base + 8);
-      const portraits = {paw: unpackFrame(blob, base + 11), type: unpackFrame(blob, base + 14)};
+      const sit = readFrame(base + 8);
+      const portraits = {paw: readFrame(base + 11), type: readFrame(base + 14)};
       for (const action of ['sit', 'paw', 'tilt', 'bow', 'look', 'review', 'type']) {
         const output = execFileSync(helper, [String(cat), action], {
           input: portraits[action] || sit,

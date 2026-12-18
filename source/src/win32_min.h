@@ -81,6 +81,9 @@ typedef struct {
 #define WM_DESTROY 0x0002u
 #define WM_CLOSE 0x0010u
 #define WM_QUERYENDSESSION 0x0011u
+#define WM_SETTINGCHANGE 0x001Au
+#define WM_DISPLAYCHANGE 0x007Eu
+#define SPI_SETWORKAREA 0x002Fu
 #define WM_NCCREATE 0x0081u
 #define WM_NCHITTEST 0x0084u
 #define WM_COMMAND 0x0111u
@@ -176,7 +179,22 @@ DECL_IMPORT(DWORD, GetModuleFileNameW, (HINSTANCE, WCHAR*, DWORD));
 DECL_IMPORT(UINT, GetPrivateProfileIntW, (const WCHAR*, const WCHAR*, int, const WCHAR*));
 DECL_IMPORT(BOOL, WritePrivateProfileStringW, (const WCHAR*, const WCHAR*, const WCHAR*, const WCHAR*));
 
+#define ERROR_FILE_NOT_FOUND 2u
+#define INVALID_FILE_ATTRIBUTES 0xffffffffu
+#define FILE_ATTRIBUTE_READONLY 0x00000001u
+#define FILE_ATTRIBUTE_DIRECTORY 0x00000010u
+#define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400u
+#define MOVEFILE_REPLACE_EXISTING 1u
+#define MOVEFILE_WRITE_THROUGH 8u
+
+DECL_IMPORT(DWORD, GetFileAttributesW, (const WCHAR*));
+DECL_IMPORT(UINT, GetTempFileNameW, (const WCHAR*, const WCHAR*, UINT, WCHAR*));
+DECL_IMPORT(BOOL, CopyFileW, (const WCHAR*, const WCHAR*, BOOL));
+DECL_IMPORT(BOOL, MoveFileExW, (const WCHAR*, const WCHAR*, DWORD));
+DECL_IMPORT(BOOL, DeleteFileW, (const WCHAR*));
+
 DECL_IMPORT(ATOM, RegisterClassExW, (const WNDCLASSEXW*));
+DECL_IMPORT(UINT, RegisterWindowMessageW, (const WCHAR*));
 DECL_IMPORT(HWND, CreateWindowExW, (DWORD, const WCHAR*, const WCHAR*, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, void*));
 DECL_IMPORT(LRESULT, DefWindowProcW, (HWND, UINT, WPARAM, LPARAM));
 DECL_IMPORT(BOOL, ShowWindow, (HWND, int));
@@ -194,7 +212,9 @@ DECL_IMPORT(int, ReleaseDC, (HWND, HDC));
 DECL_IMPORT(BOOL, SetWindowPos, (HWND, HWND, int, int, int, int, UINT));
 DECL_IMPORT(int, GetSystemMetrics, (int));
 DECL_IMPORT(BOOL, GetCursorPos, (POINT*));
+DECL_IMPORT(BOOL, ClientToScreen, (HWND, POINT*));
 DECL_IMPORT(HWND, SetCapture, (HWND));
+DECL_IMPORT(HWND, GetCapture, (void));
 DECL_IMPORT(BOOL, ReleaseCapture, (void));
 DECL_IMPORT(HICON, LoadIconW, (HINSTANCE, const WCHAR*));
 DECL_IMPORT(HANDLE, LoadImageW, (HINSTANCE, const WCHAR*, UINT, int, int, UINT));

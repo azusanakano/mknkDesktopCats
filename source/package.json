@@ -1,7 +1,7 @@
 {
   "name": "mknk-desktop-cats-build",
   "private": true,
-  "version": "1.12.2",
+  "version": "1.12.5",
   "type": "module",
   "scripts": {
     "build": "bash build.sh",

@@ -24,8 +24,6 @@ typedef struct Pet {
   int surfaceSize;
   int x;
   int y;
-  int previousX;
-  int previousY;
   BYTE* frameCache;
   int rendered;
   int renderedFrame;
@@ -37,6 +35,7 @@ typedef struct Pet {
   int baseY;
   int direction;
   PetBehavior behavior;
+  unsigned int behaviorMs;
   int motionFresh;
   int frame;
   int visible;
@@ -50,41 +49,21 @@ typedef struct Pet {
   ReferenceWalk reference;
 } Pet;
 
-typedef struct Settings {
-  int yuriVisible;
-  int onyankoponVisible;
-  int paused;
-  int clickThrough;
-  int autoHideFullscreen;
-  int sizeIndex;
-  int speedIndex;
-  int yuriX;
-  int yuriY;
-  int onyankoponX;
-  int onyankoponY;
-} Settings;
-
-extern const BYTE _binary_sprites_rle_start[];
-extern const BYTE _binary_sprites_rle_end[];
-
 static HINSTANCE g_instance;
 static HWND g_controller;
-static HANDLE g_singleInstance;
 static HANDLE g_heap;
 static NOTIFYICONDATAW g_tray;
 static HICON g_smallIcon;
 static int g_trayAdded;
-static Settings g_settings;
-static WCHAR g_settingsPath[640];
+static UINT g_taskbarCreated;
+static unsigned int g_trayRetryMs;
+static int g_positionsReady;
 static Pet g_pets[PET_COUNT];
-static BYTE* g_spriteMemory;
-static BYTE* g_frames[PET_COUNT][FRAME_COUNT];
-static BYTE* g_runFrames[PET_COUNT][RUN_POSES];
 static int g_fullscreenHidden;
-static int g_tick;
 static unsigned long long g_lastUpdateMs;
-static unsigned int g_clockAccumulator;
+static unsigned int g_fullscreenCheckMs;
 static int g_interactionCooldown;
+static unsigned int g_interactionMs;
 static UINT g_timerMs;
 static const int g_sizes[3] = {176, 224, 288};
 static const int g_speeds[3] = {1, 2, 3};
@@ -98,6 +77,7 @@ static void save_settings(void);
 static void update_visibility(void);
 static void render_pet(Pet* pet);
 static void refresh_timer(void);
+static void retry_tray_icon(unsigned int elapsed);
 
 static void mem_zero(void* target, SIZE_T bytes) {
   BYTE* p = (BYTE*)target;
@@ -150,7 +130,7 @@ static void int_to_wide(int value, WCHAR* out, UINT capacity) {
   unsigned int number;
   int negative = value < 0;
   if (!capacity) return;
-  number = negative ? (unsigned int)(-value) : (unsigned int)value;
+  number = negative ? 0u - (unsigned int)value : (unsigned int)value;
   do { reverse[n++] = (WCHAR)('0' + number % 10u); number /= 10u; } while (number && n < 23u);
   UINT p = 0;
   if (negative && p + 1 < capacity) out[p++] = '-';
@@ -158,113 +138,20 @@ static void int_to_wide(int value, WCHAR* out, UINT capacity) {
   out[p] = 0;
 }
 
-
-static DWORD read_u32(const BYTE* p) {
-  return (DWORD)p[0] | ((DWORD)p[1] << 8) | ((DWORD)p[2] << 16) | ((DWORD)p[3] << 24);
-}
-
-static void init_settings_path(void) {
-  WCHAR base[560];
-  DWORD count;
-  mem_zero(base, sizeof(base));
-  count = CALL(GetEnvironmentVariableW)(W("APPDATA"), base, 520u);
-  if (!count || count >= 520u) wide_copy(base, W("."), 520u);
-  wide_append(base, W("\\mknkDesktopCats"), 560u);
-  CALL(CreateDirectoryW)(base, NULLPTR);
-  wide_copy(g_settingsPath, base, 640u);
-  wide_append(g_settingsPath, W("\\settings.ini"), 640u);
-}
-
-static int read_setting(const WCHAR* key, int fallback) {
-  return (int)CALL(GetPrivateProfileIntW)(W("desktop-cats"), key, fallback, g_settingsPath);
-}
-
-static void write_setting(const WCHAR* key, int value) {
-  WCHAR number[32];
-  int_to_wide(value, number, 32u);
-  CALL(WritePrivateProfileStringW)(W("desktop-cats"), key, number, g_settingsPath);
-}
-
-static void load_settings(void) {
-  g_settings.yuriVisible = read_setting(W("yuri-visible"), 1) != 0;
-  g_settings.onyankoponVisible = read_setting(W("onyankopon-visible"), 1) != 0;
-  g_settings.paused = read_setting(W("paused"), 0) != 0;
-  g_settings.clickThrough = read_setting(W("click-through"), 0) != 0;
-  g_settings.autoHideFullscreen = read_setting(W("auto-hide-fullscreen"), 1) != 0;
-  g_settings.sizeIndex = int_clamp(read_setting(W("size"), 1), 0, 2);
-  g_settings.speedIndex = int_clamp(read_setting(W("speed"), 1), 0, 2);
-  g_settings.yuriX = read_setting(W("yuri-x"), -30000);
-  g_settings.yuriY = read_setting(W("yuri-y"), -30000);
-  g_settings.onyankoponX = read_setting(W("onyankopon-x"), -30000);
-  g_settings.onyankoponY = read_setting(W("onyankopon-y"), -30000);
-}
+#include "sprites.h"
+#include "settings.h"
 
 static void save_settings(void) {
-  write_setting(W("yuri-visible"), g_pets[0].visible);
-  write_setting(W("onyankopon-visible"), g_pets[1].visible);
-  write_setting(W("paused"), g_settings.paused);
-  write_setting(W("click-through"), g_settings.clickThrough);
-  write_setting(W("auto-hide-fullscreen"), g_settings.autoHideFullscreen);
-  write_setting(W("size"), g_settings.sizeIndex);
-  write_setting(W("speed"), g_settings.speedIndex);
-  write_setting(W("yuri-x"), g_pets[0].x);
-  write_setting(W("yuri-y"), g_pets[0].baseY);
-  write_setting(W("onyankopon-x"), g_pets[1].x);
-  write_setting(W("onyankopon-y"), g_pets[1].baseY);
-}
-
-static int decode_sprites(const BYTE* blob, SIZE_T blobSize) {
-  const DWORD expectedPixels = SOURCE_W * SOURCE_H;
-  const int baseFrames = PET_COUNT * FRAME_COUNT;
-  const int totalFrames = baseFrames + PET_COUNT * RUN_POSES;
-  const SIZE_T headerSize = 28u + (SIZE_T)totalFrames * 8u;
-  if (blobSize < headerSize || blob[0] != 'M' || blob[1] != 'K' || blob[2] != 'C' || blob[3] != 'T') return 0;
-  if (read_u32(blob + 4) != 2u || read_u32(blob + 8) != SOURCE_W || read_u32(blob + 12) != SOURCE_H) return 0;
-  if (read_u32(blob + 16) != PET_COUNT || read_u32(blob + 20) != FRAME_COUNT ||
-      read_u32(blob + 24) != (DWORD)(totalFrames - baseFrames)) return 0;
-
-  g_spriteMemory = (BYTE*)CALL(HeapAlloc)(g_heap, HEAP_ZERO_MEMORY,
-    (SIZE_T)totalFrames * expectedPixels * 4u);
-  if (!g_spriteMemory) return 0;
-
-  for (int index = 0; index < totalFrames; index++) {
-    DWORD offset = read_u32(blob + 28 + index * 8);
-    DWORD size = read_u32(blob + 32 + index * 8);
-    BYTE* dest = g_spriteMemory + (SIZE_T)index * expectedPixels * 4u;
-    DWORD pixel = 0;
-    if (offset < headerSize || (SIZE_T)offset + size > blobSize) return 0;
-    const BYTE* source = blob + offset;
-    const BYTE* end = source + size;
-    while (source < end && pixel < expectedPixels) {
-      BYTE tag = *source++;
-      DWORD run = tag & 0x7Fu;
-      if (!run || pixel + run > expectedPixels) return 0;
-      if (!(tag & 0x80u)) {
-        DWORD bytes = run * 4u;
-        if ((SIZE_T)(end - source) < bytes) return 0;
-        mem_copy(dest + (SIZE_T)pixel * 4u, source, bytes);
-        source += bytes;
-      }
-      pixel += run;
-    }
-    if (pixel != expectedPixels || source != end) return 0;
-    if (index < baseFrames) g_frames[index / FRAME_COUNT][index % FRAME_COUNT] = dest;
-    else {
-      int run = index - baseFrames;
-      g_runFrames[run / RUN_POSES][run % RUN_POSES] = dest;
-    }
-  }
-  return 1;
-}
-
-static int init_sprites(void) {
-  return decode_sprites(_binary_sprites_rle_start,
-                        (SIZE_T)(_binary_sprites_rle_end - _binary_sprites_rle_start));
-}
-
-static void free_sprites(void) {
-  if (g_spriteMemory) CALL(HeapFree)(g_heap, 0, g_spriteMemory);
-  g_spriteMemory = NULLPTR;
+  /* WM_DESTROY also runs on partial startup. Keep the last good INI then. */
+  if (!g_positionsReady) return;
+  Settings snapshot = g_settings;
+  snapshot.yuriVisible = g_pets[0].visible;
+  snapshot.onyankoponVisible = g_pets[1].visible;
+  snapshot.yuriX = g_pets[0].x;
+  snapshot.yuriY = g_pets[0].baseY;
+  snapshot.onyankoponX = g_pets[1].x;
+  snapshot.onyankoponY = g_pets[1].baseY;
+  store_settings(&snapshot);
 }
 
 /* Resize only at a size change. Cache every complete body sprite in
@@ -279,13 +166,6 @@ static void scale_sprite(BYTE* dest, const BYTE* source, int size, int direction
                source + ((SIZE_T)sy * SOURCE_W + sx) * 4u, 4u);
     }
   }
-}
-
-#define CACHED_FRAMES_PER_CAT (FRAME_COUNT + RUN_POSES)
-
-static const BYTE* frame_pixels(int petId, int frame) {
-  if (frame < FRAME_COUNT) return g_frames[petId][frame];
-  return g_runFrames[petId][frame - FRAME_COUNT];
 }
 
 static void create_frame_cache(Pet* pet, int size) {
@@ -313,14 +193,6 @@ static int create_pet_surface(Pet* pet, int size) {
     CALL(ReleaseDC)(NULLPTR, screen);
     if (!pet->memdc) return 0;
   }
-  if (pet->bitmap) {
-    CALL(SelectObject)(pet->memdc, pet->oldBitmap);
-    CALL(DeleteObject)(pet->bitmap);
-    pet->bitmap = NULLPTR;
-    pet->pixels = NULLPTR;
-    pet->surfaceSize = 0;
-    pet->rendered = 0;
-  }
   mem_zero(&info, sizeof(info));
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   info.bmiHeader.biWidth = size;
@@ -331,9 +203,16 @@ static int create_pet_surface(Pet* pet, int size) {
   screen = CALL(GetDC)(NULLPTR);
   bitmap = CALL(CreateDIBSection)(screen, &info, DIB_RGB_COLORS, &pixels, NULLPTR, 0);
   CALL(ReleaseDC)(NULLPTR, screen);
-  if (!bitmap || !pixels) return 0;
+  /* Keep the selected surface and its cache until the replacement is usable. */
+  if (!bitmap) return 0;
+  HGDIOBJ previous = pixels ? CALL(SelectObject)(pet->memdc, bitmap) : NULLPTR;
+  if (!previous) {
+    CALL(DeleteObject)(bitmap);
+    return 0;
+  }
+  if (pet->bitmap) CALL(DeleteObject)(pet->bitmap);
+  else pet->oldBitmap = previous;
   pet->bitmap = bitmap;
-  pet->oldBitmap = CALL(SelectObject)(pet->memdc, bitmap);
   pet->pixels = (BYTE*)pixels;
   pet->surfaceSize = size;
   pet->rendered = 0;
@@ -351,7 +230,10 @@ static void destroy_pet_surface(Pet* pet) {
   if (pet->memdc) CALL(DeleteDC)(pet->memdc);
   pet->memdc = NULLPTR;
   pet->bitmap = NULLPTR;
+  pet->oldBitmap = NULLPTR;
   pet->pixels = NULLPTR;
+  pet->surfaceSize = 0;
+  pet->rendered = 0;
 }
 
 static void blend_pixel(BYTE* pixel, BYTE red, BYTE green, BYTE blue, BYTE alpha) {
@@ -440,10 +322,9 @@ static void render_pet(Pet* pet) {
   } else {
     scale_sprite(pet->pixels, frame_pixels(pet->id, frame), size, pet->direction);
   }
-  if (hearts & 1) {
+  if (hearts) {
     int scale = size >= 270 ? 2 : 1;
     draw_heart(pet, size / 2, 8, scale, 255, 92, 156);
-    if (hearts & 2) draw_heart(pet, size / 2 + size / 7, 30, 1, 255, 156, 196);
   }
   windowSize.cx = windowSize.cy = size;
   pet->rendered = CALL(UpdateLayeredWindow)(pet->hwnd, NULLPTR, &destination, &windowSize,
@@ -482,9 +363,23 @@ static void clamp_pet_to_work_area(Pet* pet) {
   RECT area;
   int size = g_sizes[g_settings.sizeIndex];
   get_work_area(pet, &area);
+  if (area.left >= area.right || area.top >= area.bottom) return;
   pet->x = int_clamp(pet->x, area.left, int_max(area.left, area.right - size));
   pet->baseY = int_clamp(pet->baseY, area.top, int_max(area.top, area.bottom - ground_offset(pet->id, size)));
   if (!pet->dragging) pet->y = pet->baseY - pet_behavior_jump_offset(&pet->behavior, size);
+}
+
+/* A paused or resting pet may never enter the walker's bounds check. Windows
+   may have moved the HWND independently, invalidating its cached position. */
+static void refresh_work_areas(void) {
+  if (!g_positionsReady) return;
+  for (int i = 0; i < PET_COUNT; i++) {
+    Pet* pet = &g_pets[i];
+    if (pet->dragging) continue; /* end_drag uses the final cursor position. */
+    clamp_pet_to_work_area(pet);
+    pet->rendered = 0;
+    render_pet(pet);
+  }
 }
 
 static int is_saved_position_valid(int x, int y) {
@@ -508,13 +403,6 @@ static void reset_pet_positions(void) {
   }
   g_pets[0].direction = 1;
   g_pets[1].direction = -1;
-  for (int i = 0; i < PET_COUNT; i++) {
-    g_pets[i].previousX = g_pets[i].x;
-    g_pets[i].previousY = g_pets[i].y;
-  }
-  render_pet(&g_pets[0]);
-  render_pet(&g_pets[1]);
-  save_settings();
 }
 
 static void init_pet_positions(void) {
@@ -535,10 +423,8 @@ static void init_pet_positions(void) {
     g_pets[1].x = area.right - size - 70;
     g_pets[1].baseY = area.bottom - ground_offset(1, size);
   }
-  g_pets[0].y = g_pets[0].baseY;
-  g_pets[1].y = g_pets[1].baseY;
-  clamp_pet_to_work_area(&g_pets[0]);
-  clamp_pet_to_work_area(&g_pets[1]);
+  for (int i = 0; i < PET_COUNT; i++) clamp_pet_to_work_area(&g_pets[i]);
+  g_positionsReady = 1;
 }
 
 static int foreground_is_fullscreen(void) {
@@ -579,127 +465,29 @@ static void update_visibility(void) {
   refresh_timer();
 }
 
-static void begin_pet_state(Pet* pet, int state) {
-  pet_behavior_begin(&pet->behavior, state);
-  pet->frame = pet_behavior_frame(&pet->behavior, pet->reference.slot);
-  pet->y = pet->baseY;
-  pet->motionFresh = 1;
-}
+#include "simulation.h"
 
-/* Behavior selects the pose family; only a walking family advances the
-   supplied eight-frame clock. Resting never consumes that clock. */
-static void update_pet(Pet* pet) {
-  if (!pet->visible || pet->dragging || g_settings.paused || g_fullscreenHidden) return;
-  if (pet->loveTicks > 0) pet->loveTicks--;
-  pet_behavior_tick(&pet->behavior);
-  if (!pet->behavior.elapsedTicks) pet->motionFresh = 1;
-  pet->frame = pet_behavior_frame(&pet->behavior, pet->reference.slot);
-  pet->y = pet->baseY - pet_behavior_jump_offset(&pet->behavior, g_sizes[g_settings.sizeIndex]);
-}
-
-static void maybe_start_interaction(void) {
-  int size = g_sizes[g_settings.sizeIndex];
-  Pet* a = &g_pets[0];
-  Pet* b = &g_pets[1];
-  if (!a->visible || !b->visible || a->dragging || b->dragging ||
-      g_settings.paused || g_fullscreenHidden) return;
-  if (g_interactionCooldown > 0) { g_interactionCooldown--; return; }
-  if (!pet_behavior_moves(&a->behavior) || !pet_behavior_moves(&b->behavior)) return;
-  if (int_abs((a->x + size / 2) - (b->x + size / 2)) < size * 2 / 3 &&
-      int_abs(a->baseY - b->baseY) < size / 3) {
-    if (a->x < b->x) { a->direction = 1; b->direction = -1; }
-    else { a->direction = -1; b->direction = 1; }
-    begin_pet_state(a, STATE_ALERT);
-    begin_pet_state(b, STATE_ALERT);
-    a->loveTicks = b->loveTicks = 64;
-    g_interactionCooldown = 600;
-  }
-}
-
-static void update_simulation(void) {
-  g_tick++;
-  if ((g_tick % 10) == 0) {
-    int shouldHide = g_settings.autoHideFullscreen && foreground_is_fullscreen();
-    if (shouldHide != g_fullscreenHidden) {
-      g_fullscreenHidden = shouldHide;
-      if (!shouldHide) for (int i = 0; i < PET_COUNT; i++) g_pets[i].motionFresh = 1;
-      update_visibility();
-    }
-  }
-  if (g_fullscreenHidden) return;
-
-  update_pet(&g_pets[0]);
-  update_pet(&g_pets[1]);
-  maybe_start_interaction();
-}
-
-/* Poses keep their source coordinates; continuous window movement shares
-   their clock, with a fixed per-cat floor offset only for placement. */
-static void update_reference_walk(Pet* pet, unsigned int elapsed) {
-  RECT area;
-  if (!pet->visible || pet->dragging || g_settings.paused || g_fullscreenHidden) return;
-  if (!pet_behavior_moves(&pet->behavior)) return;
-  /* Time spent in the previous resting action must not advance a new walk. */
-  if (pet->motionFresh) { pet->motionFresh = 0; elapsed = 0; }
-  if (pet->behavior.state == STATE_RUN) elapsed *= 2u;
-  int galloping = uses_run_gait(pet->behavior.state, g_settings.speedIndex);
-  if (galloping) run_advance(&pet->reference, elapsed, g_speeds[g_settings.speedIndex]);
-  else reference_advance(&pet->reference, elapsed, g_speeds[g_settings.speedIndex]);
-  int size = g_sizes[g_settings.sizeIndex];
-  get_work_area(pet, &area);
-  unsigned int stride = pet->id == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;
-  if (galloping) stride = RUN_STRIDE;
-  int step = reference_step_pixels(&pet->reference, (unsigned int)size, stride);
-  pet->x += pet->direction * step;
-  int right = int_max(area.left, area.right - size);
-  if (pet->x <= area.left) { pet->x = area.left; pet->direction = 1; }
-  else if (pet->x >= right) { pet->x = right; pet->direction = -1; }
-  pet->baseY = int_clamp(pet->baseY, area.top, int_max(area.top, area.bottom - ground_offset(pet->id, size)));
-  pet->y = pet->baseY;
-  pet->previousX = pet->x; pet->previousY = pet->y;
-  pet->frame = walk_frames[pet->reference.slot];
-}
-
-static void refresh_timer(void) {
-  UINT wanted = 200u;
-  if (!g_fullscreenHidden && !g_settings.paused) {
-    for (int i = 0; i < PET_COUNT; i++) {
-      Pet* pet = &g_pets[i];
-      if (!pet->visible || pet->dragging) continue;
-      int state = pet->behavior.state;
-      if (state == STATE_RUN && g_settings.speedIndex == 2) {
-        wanted = RUN_FAST_TIMER_MS;
-        break;
-      }
-      if (pet_behavior_moves(&pet->behavior) || state == STATE_JUMP)
-        wanted = TIMER_MS;
-      else if (wanted > SIMULATION_MS && (state == STATE_SIT || state == STATE_PAW || state >= STATE_TILT))
-        wanted = SIMULATION_MS;
-    }
-  }
-  if (g_controller && wanted != g_timerMs &&
-      CALL(SetTimer)(g_controller, TIMER_ID, wanted, NULLPTR)) g_timerMs = wanted;
-}
-
-/* Behavior/hearts/fullscreen checks run at 50 ms. Each cat advances at most one
-   supplied pose per presentation event, even after a scheduler stall. */
+/* Account for the interval under the old visibility state. Fullscreen polling
+   must keep running even while both cats' clocks are frozen. */
 static void update_all(void) {
   unsigned long long now = CALL(GetTickCount64)();
   unsigned long long elapsed = now - g_lastUpdateMs;
   g_lastUpdateMs = now;
   if (elapsed > 250u) elapsed = 250u;
-  g_clockAccumulator += (unsigned int)elapsed;
-  while (g_clockAccumulator >= SIMULATION_MS) {
-    g_clockAccumulator -= SIMULATION_MS;
-    for (int i = 0; i < PET_COUNT; i++) {
-      g_pets[i].previousX = g_pets[i].x;
-      g_pets[i].previousY = g_pets[i].y;
-    }
-    update_simulation();
-  }
+  retry_tray_icon((unsigned int)elapsed);
+  update_simulation((unsigned int)elapsed);
   for (int i = 0; i < PET_COUNT; i++) update_reference_walk(&g_pets[i], (unsigned int)elapsed);
-  render_pet(&g_pets[0]);
-  render_pet(&g_pets[1]);
+  g_fullscreenCheckMs += (unsigned int)elapsed;
+  if (g_fullscreenCheckMs >= 500u) {
+    g_fullscreenCheckMs -= 500u;
+    int hidden = g_settings.autoHideFullscreen && foreground_is_fullscreen();
+    if (hidden != g_fullscreenHidden) {
+      g_fullscreenHidden = hidden;
+      update_visibility();
+      return;
+    }
+  }
+  for (int i = 0; i < PET_COUNT; i++) render_pet(&g_pets[i]);
   refresh_timer();
 }
 
@@ -764,6 +552,8 @@ enum MenuIds {
 static void apply_pet_action(int petId, int state) {
   if (petId < 0 || petId >= PET_COUNT) return;
   begin_pet_state(&g_pets[petId], state);
+  /* handle_menu already charged the preceding interval to the old action. */
+  g_pets[petId].motionFresh = 0;
   g_interactionCooldown = 600;
 }
 
@@ -781,6 +571,11 @@ static int dispatch_pet_action(UINT id) {
 
 static void append_checked_item(HMENU menu, UINT id, const WCHAR* label, int checked) {
   CALL(AppendMenuW)(menu, MF_STRING | (checked ? MF_CHECKED : 0u), id, label);
+}
+
+static void append_submenu(HMENU menu, HMENU child, const WCHAR* label) {
+  if (child && !CALL(AppendMenuW)(menu, MF_POPUP, (UINT_PTR)child, label))
+    CALL(DestroyMenu)(child);
 }
 
 static HMENU create_actions_menu(int petId, UINT base) {
@@ -804,7 +599,12 @@ static void show_context_menu(int x, int y) {
   HMENU menu = CALL(CreatePopupMenu)();
   HMENU sizes = CALL(CreatePopupMenu)();
   HMENU speeds = CALL(CreatePopupMenu)();
-  if (!menu || !sizes || !speeds) return;
+  if (!menu || !sizes || !speeds) {
+    if (menu) CALL(DestroyMenu)(menu);
+    if (sizes) CALL(DestroyMenu)(sizes);
+    if (speeds) CALL(DestroyMenu)(speeds);
+    return;
+  }
   CALL(AppendMenuW)(menu, MF_STRING | 0x0001u, 0, (const WCHAR*)APP_TITLE_VERSION_W);
   CALL(AppendMenuW)(menu, MF_STRING | 0x0001u, 0, W("ネコシステム社・歩行とくつろぎ"));
   CALL(AppendMenuW)(menu, MF_SEPARATOR, 0, NULLPTR);
@@ -815,18 +615,18 @@ static void show_context_menu(int x, int y) {
 
   HMENU yuriActions = create_actions_menu(0, ID_YURI_ACTION_BASE);
   HMENU onyActions = create_actions_menu(1, ID_ONY_ACTION_BASE);
-  if (yuriActions) CALL(AppendMenuW)(menu, MF_POPUP, (UINT_PTR)yuriActions, W("ゆりちゃんの動作"));
-  if (onyActions) CALL(AppendMenuW)(menu, MF_POPUP, (UINT_PTR)onyActions, W("オニャンコポンの動作"));
+  append_submenu(menu, yuriActions, W("ゆりちゃんの動作"));
+  append_submenu(menu, onyActions, W("オニャンコポンの動作"));
 
   append_checked_item(sizes, ID_SIZE_SMALL, W("小さめ"), g_settings.sizeIndex == 0);
   append_checked_item(sizes, ID_SIZE_NORMAL, W("ふつう"), g_settings.sizeIndex == 1);
   append_checked_item(sizes, ID_SIZE_LARGE, W("大きめ"), g_settings.sizeIndex == 2);
-  CALL(AppendMenuW)(menu, MF_POPUP, (UINT_PTR)sizes, W("大きさ"));
+  append_submenu(menu, sizes, W("大きさ"));
 
   append_checked_item(speeds, ID_SPEED_SLOW, W("ゆっくり"), g_settings.speedIndex == 0);
   append_checked_item(speeds, ID_SPEED_NORMAL, W("ふつう"), g_settings.speedIndex == 1);
   append_checked_item(speeds, ID_SPEED_FAST, W("元気"), g_settings.speedIndex == 2);
-  CALL(AppendMenuW)(menu, MF_POPUP, (UINT_PTR)speeds, W("動く速さ"));
+  append_submenu(menu, speeds, W("動く速さ"));
 
   CALL(AppendMenuW)(menu, MF_SEPARATOR, 0, NULLPTR);
   append_checked_item(menu, ID_AUTOSTART, W("Windowsと同時に起動"), is_autostart_enabled());
@@ -852,12 +652,8 @@ static void change_size(int newIndex) {
     g_pets[i].x += (oldSize - newSize) / 2;
     g_pets[i].baseY += ground_offset(i, oldSize) - ground_offset(i, newSize);
     g_pets[i].y = g_pets[i].baseY;
-    create_pet_surface(&g_pets[i], newSize);
     clamp_pet_to_work_area(&g_pets[i]);
-    g_pets[i].previousX = g_pets[i].x;
-    g_pets[i].previousY = g_pets[i].y;
   }
-  update_visibility();
 }
 
 static void handle_menu(UINT id) {
@@ -912,6 +708,7 @@ static void handle_menu(UINT id) {
 }
 
 static void add_tray_icon(void) {
+  g_trayRetryMs = 0;
   mem_zero(&g_tray, sizeof(g_tray));
   g_tray.cbSize = sizeof(g_tray);
   g_tray.hWnd = g_controller;
@@ -923,9 +720,73 @@ static void add_tray_icon(void) {
   g_trayAdded = CALL(Shell_NotifyIconW)(NIM_ADD, &g_tray) != 0;
 }
 
+/* Explorer may still be starting at login. Hidden or click-through pets
+   depend on the tray menu for recovery. */
+static void retry_tray_icon(unsigned int elapsed) {
+  if (!g_controller || g_trayAdded) return;
+  g_trayRetryMs += elapsed;
+  if (g_trayRetryMs >= 5000u) add_tray_icon();
+}
+
 static void remove_tray_icon(void) {
   if (g_trayAdded) CALL(Shell_NotifyIconW)(NIM_DELETE, &g_tray);
   g_trayAdded = 0;
+}
+
+static void show_menu_at_cursor(void) {
+  POINT cursor;
+  if (CALL(GetCursorPos)(&cursor)) show_context_menu(cursor.x, cursor.y);
+}
+
+/* Use the coordinates carried by the event. The pointer may already have
+   moved again when a queued button-up reaches us. */
+static int mouse_position(HWND hwnd, LPARAM coords, POINT* screen) {
+  screen->x = GET_X_LPARAM(coords);
+  screen->y = GET_Y_LPARAM(coords);
+  return CALL(ClientToScreen)(hwnd, screen);
+}
+
+static void begin_drag(Pet* pet, HWND hwnd, LPARAM coords) {
+  POINT cursor;
+  if (pet->dragging || !mouse_position(hwnd, coords, &cursor)) return;
+  update_all();
+  if (!pet->visible || g_fullscreenHidden || g_settings.clickThrough) return;
+  CALL(SetCapture)(hwnd);
+  if (CALL(GetCapture)() != hwnd) return;
+  pet->dragCursor = cursor;
+  pet->dragWindowX = pet->x;
+  pet->dragWindowY = pet->y;
+  pet->dragBaseY = pet->baseY;
+  pet->dragMoved = 0;
+  pet->dragging = 1;
+  refresh_timer();
+}
+
+static void move_drag(Pet* pet, POINT cursor) {
+  int dx = cursor.x - pet->dragCursor.x;
+  int dy = cursor.y - pet->dragCursor.y;
+  if (!pet->dragMoved && int_abs(dx) <= 2 && int_abs(dy) <= 2) return;
+  pet->dragMoved = 1;
+  pet->x = pet->dragWindowX + dx;
+  pet->y = pet->dragWindowY + dy;
+  pet->baseY = pet->dragBaseY + dy;
+}
+
+static void end_drag(Pet* pet, UINT message) {
+  if (!pet->dragging) return;
+  update_all();
+  if (!pet->dragging) return; /* A visibility change can revoke capture. */
+  /* ReleaseCapture can synchronously deliver WM_CAPTURECHANGED. */
+  pet->dragging = 0;
+  if (message != WM_CAPTURECHANGED) CALL(ReleaseCapture)();
+  clamp_pet_to_work_area(pet);
+  if (message == WM_LBUTTONUP && !pet->dragMoved && !g_settings.paused) {
+    pet->loveTicks = 70;
+    begin_pet_state(pet, STATE_PAW);
+  }
+  save_settings();
+  render_pet(pet);
+  refresh_timer();
 }
 
 static LRESULT MSABI PetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -953,47 +814,21 @@ static LRESULT MSABI PetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       return pet->pixels[((SIZE_T)py * size + px) * 4u + 3] < 20 ? HTTRANSPARENT : HTCLIENT;
     }
     case WM_LBUTTONDOWN:
-      update_all();
-      CALL(GetCursorPos)(&pet->dragCursor);
-      pet->dragWindowX = pet->x;
-      pet->dragWindowY = pet->y;
-      pet->dragBaseY = pet->baseY;
-      pet->dragging = 1;
-      pet->dragMoved = 0;
-      CALL(SetCapture)(hwnd);
-      refresh_timer();
+      begin_drag(pet, hwnd, lParam);
       return 0;
     case WM_MOUSEMOVE:
-      if (pet->dragging) {
-        POINT cursor;
-        CALL(GetCursorPos)(&cursor);
-        int dx = cursor.x - pet->dragCursor.x;
-        int dy = cursor.y - pet->dragCursor.y;
-        if (int_abs(dx) > 2 || int_abs(dy) > 2) pet->dragMoved = 1;
-        pet->x = pet->dragWindowX + dx;
-        pet->y = pet->dragWindowY + dy;
-        pet->baseY = pet->dragBaseY + dy;
-        pet->previousX = pet->x;
-        pet->previousY = pet->y;
-        render_pet(pet);
-      }
+    case WM_LBUTTONUP: {
+      if (!pet->dragging) return 0;
+      POINT cursor;
+      if (mouse_position(hwnd, lParam, &cursor)) move_drag(pet, cursor);
+      else if (msg == WM_LBUTTONUP) msg = WM_CANCELMODE;
+      if (msg == WM_MOUSEMOVE) render_pet(pet);
+      else end_drag(pet, msg);
       return 0;
-    case WM_LBUTTONUP:
-      if (pet->dragging) {
-        update_all();
-        pet->dragging = 0;
-        CALL(ReleaseCapture)();
-        clamp_pet_to_work_area(pet);
-        pet->previousX = pet->x;
-        pet->previousY = pet->y;
-        if (!pet->dragMoved && !g_settings.paused) {
-          pet->loveTicks = 70;
-          begin_pet_state(pet, STATE_PAW);
-        }
-        save_settings();
-        render_pet(pet);
-        refresh_timer();
-      }
+    }
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+      end_drag(pet, msg);
       return 0;
     case WM_LBUTTONDBLCLK:
       update_all();
@@ -1004,25 +839,11 @@ static LRESULT MSABI PetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         refresh_timer();
       }
       return 0;
-    case WM_CAPTURECHANGED:
-    case WM_CANCELMODE:
-      if (pet->dragging) {
-        update_all();
-        pet->dragging = 0;
-        if (msg == WM_CANCELMODE) CALL(ReleaseCapture)();
-        clamp_pet_to_work_area(pet);
-        render_pet(pet);
-        refresh_timer();
-        save_settings();
-      }
+    case WM_RBUTTONUP:
+      show_menu_at_cursor();
       return 0;
-    case WM_RBUTTONUP: {
-      POINT cursor;
-      CALL(GetCursorPos)(&cursor);
-      show_context_menu(cursor.x, cursor.y);
-      return 0;
-    }
     case WM_CLOSE:
+      update_all();
       pet->visible = 0;
       update_visibility();
       save_settings();
@@ -1033,14 +854,23 @@ static LRESULT MSABI PetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 }
 
 static LRESULT MSABI ControllerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  if (g_taskbarCreated && msg == g_taskbarCreated && g_positionsReady) {
+    add_tray_icon();
+    return 0;
+  }
   switch (msg) {
     case WM_CREATE:
-      g_lastUpdateMs = CALL(GetTickCount64)();
-      CALL(SetTimer)(hwnd, TIMER_ID, TIMER_MS, NULLPTR);
+      if (!CALL(SetTimer)(hwnd, TIMER_ID, TIMER_MS, NULLPTR)) return -1;
       g_timerMs = TIMER_MS;
       return 0;
     case WM_TIMER:
-      if ((UINT_PTR)wParam == TIMER_ID) update_all();
+      if (g_positionsReady && (UINT_PTR)wParam == TIMER_ID) update_all();
+      return 0;
+    case WM_SETTINGCHANGE:
+      if (wParam != SPI_SETWORKAREA) return CALL(DefWindowProcW)(hwnd, msg, wParam, lParam);
+      /* fall through */
+    case WM_DISPLAYCHANGE:
+      refresh_work_areas();
       return 0;
     case WM_COMMAND:
       handle_menu(LOWORD(wParam));
@@ -1048,10 +878,9 @@ static LRESULT MSABI ControllerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_TRAY: {
       UINT event = (UINT)lParam;
       if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
-        POINT cursor;
-        CALL(GetCursorPos)(&cursor);
-        show_context_menu(cursor.x, cursor.y);
+        show_menu_at_cursor();
       } else if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) {
+        update_all();
         if (!g_pets[0].visible && !g_pets[1].visible) g_pets[0].visible = g_pets[1].visible = 1;
         g_pets[0].loveTicks = g_pets[1].loveTicks = 80;
         update_visibility();
@@ -1069,6 +898,7 @@ static LRESULT MSABI ControllerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       CALL(KillTimer)(hwnd, TIMER_ID);
       remove_tray_icon();
       save_settings();
+      g_positionsReady = 0;
       for (int i = 0; i < PET_COUNT; i++) {
         if (g_pets[i].hwnd) {
           HWND petWindow = g_pets[i].hwnd;
@@ -1104,16 +934,21 @@ static int register_window_classes(void) {
   return CALL(RegisterClassExW)(&windowClass) != 0;
 }
 
+#ifndef MKNK_UNIT_TEST
 __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
   MSG message;
   int result;
   g_heap = CALL(GetProcessHeap)();
   g_instance = CALL(GetModuleHandleW)(NULLPTR);
   CALL(SetProcessDPIAware)();
-  g_singleInstance = CALL(CreateMutexW)(NULLPTR, FALSE, W("Local\\mknkDesktopCats.Singleton"));
-  if (g_singleInstance && CALL(GetLastError)() == ERROR_ALREADY_EXISTS) {
+  HANDLE singleInstance = CALL(CreateMutexW)(NULLPTR, FALSE, W("Local\\mknkDesktopCats.Singleton"));
+  if (!singleInstance) {
+    show_app_message(NULLPTR, W("起動状態を確認できませんでした。"), W("mknkDesktopCats"));
+    CALL(ExitProcess)(1);
+  }
+  if (CALL(GetLastError)() == ERROR_ALREADY_EXISTS) {
     show_app_message(NULLPTR, W("ゆりちゃんとオニャンコポンは、すでにデスクトップにいます。"), W("mknkDesktopCats"));
-    CALL(CloseHandle)(g_singleInstance);
+    CALL(CloseHandle)(singleInstance);
     CALL(ExitProcess)(0);
   }
 
@@ -1162,14 +997,13 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
     }
   }
 
-  if (g_pets[0].hwnd && g_pets[1].hwnd) {
+  int started = g_pets[0].hwnd && g_pets[1].hwnd;
+  if (started) {
     init_pet_positions();
-    for (int i = 0; i < PET_COUNT; i++) {
-      g_pets[i].previousX = g_pets[i].x;
-      g_pets[i].previousY = g_pets[i].y;
-    }
+    g_taskbarCreated = CALL(RegisterWindowMessageW)(W("TaskbarCreated"));
     add_tray_icon();
     update_visibility();
+    g_lastUpdateMs = CALL(GetTickCount64)();
   }
 
   while ((result = CALL(GetMessageW)(&message, NULLPTR, 0, 0)) > 0) {
@@ -1180,7 +1014,8 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
   for (int i = 0; i < PET_COUNT; i++) destroy_pet_surface(&g_pets[i]);
   free_sprites();
   if (g_smallIcon) CALL(DestroyIcon)(g_smallIcon);
-  if (g_singleInstance) CALL(CloseHandle)(g_singleInstance);
-  CALL(ExitProcess)(result < 0 ? 5u : 0u);
+  CALL(CloseHandle)(singleInstance);
+  CALL(ExitProcess)(!started ? 6u : result < 0 ? 5u : 0u);
   for (;;) { }
 }
+#endif

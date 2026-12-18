@@ -1,10 +1,10 @@
-# mknkDesktopCats 1.12.2 — ネコシステム社
+# mknkDesktopCats 1.12.5 — ネコシステム社
 
 ゆりちゃんとオニャンコポンが歩いたり、さまざまなしぐさを見せたりするWindows x64用デスクトップペットです。画像取り込みと再生の方針は `AGENTS.md` にあります。
 
 アイコンの原画は `art_source/icon/mknkDesktopCats.png` です。ビルド時に `tools/build_app_icon.mjs` が絵全体を最近傍法で縮小して、16～256pxの9サイズを単体ICOにまとめます。`tools/build_version.py` が同じICOと版情報をEXEに組み込みます。通知領域、ウィンドウ、メッセージ画面でこのアイコンを使い、動作確認HTMLのタブにも同じICOを埋め込みます。
 
-猫または通知領域アイコンを右クリック→「バージョン情報…」で製品版番号を表示します。EXEのプロパティ→詳細には製品バージョン1.12.2・ファイルバージョン1.12.2.0を格納します。
+猫または通知領域アイコンを右クリック→「バージョン情報…」で製品版番号を表示します。EXEのプロパティ→詳細には製品バージョン1.12.5・ファイルバージョン1.12.5.0を格納します。
 
 ## ソース画像と取り込み
 
@@ -50,6 +50,8 @@
 
 `src/pet_behavior.h` の独立した行動時計は50ms単位です。各動作に出現率と持続時間を設定し、睡眠後には伸びをします。一時停止・非表示・ドラッグ中は残り時間を保持します。
 
+`src/simulation.h` は各猫の行動時計、2匹が出会う判定、歩行の更新、タイマー間隔を管理します。2匹が同時に動ける間だけ出会いの時計を進め、判定時刻までの行動を先に処理します。同時刻のときは各猫の行動が優先です。メニュー選択前に経過した時間は前の動作に反映し、選択後の最初の更新から歩行・走行を進めます。
+
 ## 再生と描画
 
 - `src/reference_walk.h` が歩行中の2匹それぞれのF01〜F08を管理します。休息時には歩行時計を止め、対応する復元画像へ切り替えます。
@@ -63,20 +65,34 @@
 
 ## ビルド
 
-Linux上のGCC、GNU binutils（`ld -V`に`i386pep`）、Python 3、Node.js、Sharp 0.35.4を使います。追加のWindows SDKは不要です。
+Linux または Windows x64 の Git Bash で、GCC、GNU binutils（`ld -V` に `i386pep`）、Python 3.9 以降、Node.js、Sharp を使います。Windows では w64devkit の `bin` と、`python3` が実行できるディレクトリを PATH に追加します。アプリのビルドに Windows SDK は不要です。
 
 ```bash
 npm install
 bash build.sh
 bash tests/run_tests.sh
-node tools/build_reference_viewer.mjs . ../preview/walk-check.html
+CC=gcc node tools/build_reference_viewer.mjs . ../preview/walk-check.html
 ```
 
 `build.sh` は `CODEX_PRIMARY_RUNTIME_NODE` と `CODEX_PRIMARY_RUNTIME_NODE_MODULES` が設定されていれば利用します。ビルド出力は `dist/mknkDesktopCats.exe` です。
 
-動作確認HTMLを作成するときは、Cコンパイラからプレビュー用の描画ツールを一時ビルドします。WindowsではVisual Studioのx64 Native Toolsコマンドプロンプトから実行します。
+動作確認 HTML の生成時は、描画ツールを一時ビルドします。`CC` にはコンパイラの実行ファイルを指定できます。省略時は Windows で `cl.exe`、それ以外で `cc` を使います。
 
 動画は素材の生成後に `python3 tools/build_preview_video.py` で作成できます。PythonのPillowとffmpegが必要です。配布の `preview/walk-preview.mp4` は標準224pxで歩行→駆け足→座る→眠る→伸びを表示します。
+
+### 配布用 ZIP
+
+テストに合格した `dist/mknkDesktopCats.exe` を配布ルートにコピーします。HTML と動画を再生成し、`build/assets` の各レポート、歩行シート、歩行と休息の PNG を `preview` に反映します。版番号、説明書、ビルド記録を合わせてから `source` で次を実行します。
+
+```bash
+python3 tools/package_release.py --output "../mknkDesktopCats_v$(tr -d '\r\n' < VERSION)_Windows_x64.zip"
+```
+
+配布物は `tools/package_release.py` の `release_files()` で指定します。ファイルを追加するときはこの一覧にも反映します。ZIP 内の全ファイルを検証した後、同名の ZIP と配布ルートの `SHA256SUMS.txt` を更新します。展開先で再ビルドする場合は `build` と `dist` が新たに作成されます。
+
+ZIP 作成時は `package.json` の版を照合し、`preview` の PNG 30点と JSON 3点を `build/assets` の対応ファイルと比較します。JSON では改行の CRLF と LF を同じものとして扱います。HTML は版表示を検査します。動画の再生と内容は別途確認してください。
+
+チェックサム一覧を更新できなければ ZIP を保持し、ZIP の置き換えが失敗した場合は一覧を元に戻します。ビルドではリンク時にシンボルを削除し、時刻の埋め込みを無効にしています。同一環境で再ビルドした EXE をバイト単位で照合できます。
 
 ## 検証
 
@@ -86,7 +102,9 @@ node tools/build_reference_viewer.mjs . ../preview/walk-check.html
 
 `tests/verify_version.py` は最終EXEのリソースツリーを独立して読み、RVA・VERSIONINFO・数値と文字列の版番号・日本語/Unicode情報を検証します。歩行画像は今回の新素材、休息画像はv1.9.2の既存素材を照合します。`tests/version_ui_test.c` はバージョン情報表示の選択・文面・通知フラグ・既存状態への無変更を検査します。
 
-描画テストはWindows APIスタブを使ったCコードの検証です。v1.11.1では配布用EXEもWindowsのテスト用デスクトップで起動し、224pxの実ウィンドウに両方の猫の走りが各16コマ表示されることを確認しました。CPU使用率は未測定です。HTMLプレビューではコマごとの足運びを確認できます。
+描画テストでは Windows API をスタブに置き換えて、設定保存の開始条件、休止中の時間、ドラッグの中断、描画領域の再作成失敗、破損した画像の後処理も検査します。`tests/verify_package.py` は一時フォルダーで ZIP を連続作成し、作業ファイルの除外と検証失敗時の既存ファイル保持を確かめます。Windows 上の起動確認は `BUILD-REPORT.txt` を参照してください。
+
+`src/settings.h` は既存の INI を同じディレクトリの一時ファイルへコピーし、11項目すべての保存が成功してから置き換えます。初回は空の一時ファイルから作成します。`tests/settings_test.c` は途中の失敗と再試行を検査します。`src/sprites.h` は62枚の格納範囲を確認してから画像を展開します。HTML 用の復号結果も、独立した検証コードで全画像と照合します。
 
 実行中の猫を画面取得ツールで確認する場合は、起動プロセスに `MKNK_DESKTOP_REVIEW=1` を設定します。ウィンドウを画面取得対象として表示し、初期の歩行時間を延ばします。v1.9.10ではこの表示を用いて両猫の蹴り出し、足の接地と複数周のループを確認しました。
 

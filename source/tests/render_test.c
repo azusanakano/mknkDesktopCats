@@ -8,6 +8,7 @@
 
 static int uploads, moves;
 static int allocations;
+static int failDib, failSelect, liveBitmaps;
 static unsigned int requestedTimer;
 static int timerChanges;
 static UINT_PTR MSABI set_timer(HWND hwnd, UINT_PTR id, UINT ms, void* callback) {
@@ -24,14 +25,16 @@ static HDC MSABI get_dc(HWND w) { (void)w; return (HDC)1; }
 static int MSABI release_dc(HWND w, HDC dc) { (void)w; (void)dc; return 1; }
 static HDC MSABI create_dc(HDC dc) { return dc; }
 static HGDIOBJ MSABI select_object(HDC dc, HGDIOBJ object) {
-  (void)dc; (void)object; return (HGDIOBJ)1;
+  (void)dc; (void)object; return failSelect ? NULL : (HGDIOBJ)1;
 }
-static BOOL MSABI delete_object(HGDIOBJ o) { free(o); return TRUE; }
+static BOOL MSABI delete_object(HGDIOBJ o) { liveBitmaps--; free(o); return TRUE; }
 static BOOL MSABI delete_dc(HDC dc) { (void)dc; return TRUE; }
 static HBITMAP MSABI create_dib(HDC dc, const BITMAPINFO* info, UINT colors,
                                 void** pixels, HANDLE section, DWORD offset) {
   (void)dc; (void)colors; (void)section; (void)offset;
+  if (failDib) return NULL;
   *pixels = calloc(1, (size_t)info->bmiHeader.biWidth * -info->bmiHeader.biHeight * 4);
+  if (*pixels) liveBitmaps++;
   return *pixels;
 }
 static BOOL MSABI update_window(HWND w, HDC dstDc, const POINT* dst, const SIZE* size,
@@ -72,18 +75,335 @@ void* __imp_CreatePopupMenu = create_menu;
 void* __imp_AppendMenuW = append_action;
 
 static RECT lastMonitorRect;
+static RECT workArea = {-1920, -200, 1920, 1080};
 static HMONITOR MSABI monitor_from_rect(const RECT* rect, DWORD flags) {
   (void)flags; lastMonitorRect = *rect; return (HMONITOR)1;
 }
 void* __imp_MonitorFromRect = monitor_from_rect;
 static HMONITOR MSABI monitor_from_window(HWND hwnd, DWORD flags) { (void)hwnd; (void)flags; return (HMONITOR)1; }
 static BOOL MSABI monitor_info(HMONITOR monitor, MONITORINFO* info) {
-  (void)monitor; info->rcWork = (RECT){-1920, -200, 1920, 1080}; return TRUE;
+  (void)monitor; info->rcWork = workArea; return TRUE;
 }
 static int MSABI system_metric(int index) { (void)index; return 0; }
 void* __imp_MonitorFromWindow = monitor_from_window;
 void* __imp_GetMonitorInfoW = monitor_info;
 void* __imp_GetSystemMetrics = system_metric;
+
+static unsigned long long nowMs;
+static unsigned long long MSABI get_ticks(void) { return nowMs; }
+static HWND MSABI no_foreground(void) { return NULL; }
+void* __imp_GetTickCount64 = get_ticks;
+void* __imp_GetForegroundWindow = no_foreground;
+void* __imp_GetShellWindow, *__imp_GetDesktopWindow, *__imp_IsWindowVisible, *__imp_GetWindowRect;
+void* __imp_SetWindowLongPtrW, *__imp_ShowWindow, *__imp_SetWindowPos;
+void* __imp_Shell_NotifyIconW, *__imp_LoadIconW;
+
+static int writes;
+static BOOL MSABI write_profile(const WCHAR* section, const WCHAR* key,
+                                const WCHAR* value, const WCHAR* file) {
+  (void)section; (void)file;
+  if (writes < 11 && wide_len(key) == 6 && memcmp(key, L"yuri-x", sizeof(L"yuri-x")) == 0)
+    assert(wide_len(value) == 4 && memcmp(value, L"-120", sizeof(L"-120")) == 0);
+  writes++;
+  return TRUE;
+}
+void* __imp_WritePrivateProfileStringW = write_profile;
+/* settings_test.c covers the failure paths. Use a new profile here. */
+static DWORD MSABI no_file(const WCHAR* path) { (void)path; return INVALID_FILE_ATTRIBUTES; }
+static DWORD MSABI file_missing(void) { return ERROR_FILE_NOT_FOUND; }
+static UINT MSABI new_profile(const WCHAR* dir, const WCHAR* prefix, UINT id, WCHAR* path) {
+  (void)dir; (void)prefix; (void)id; wide_copy(path, L"test.tmp", 640); return 1;
+}
+static BOOL MSABI commit_profile(const WCHAR* src, const WCHAR* dst, DWORD flags) {
+  (void)src; (void)dst; (void)flags; return TRUE;
+}
+void* __imp_GetFileAttributesW = no_file;
+void* __imp_GetLastError = file_missing;
+void* __imp_GetTempFileNameW = new_profile;
+void* __imp_MoveFileExW = commit_profile;
+void* __imp_CopyFileW, *__imp_DeleteFileW;
+
+static void check_settings_lifetime(void) {
+  /* A controller can be destroyed before the second window is ready. */
+  wide_copy(g_settingsPath, L"test.ini", 640);
+  g_pets[0].x = -120;
+  save_settings();
+  assert(writes == 0);
+  g_settings.yuriX = -120;
+  g_settings.yuriY = 40;
+  init_pet_positions();
+  save_settings();
+  assert(writes == 11);
+  WCHAR number[12];
+  int_to_wide(-2147483647 - 1, number, 12);
+  assert(memcmp(number, L"-2147483648", sizeof(number)) == 0);
+}
+
+static void check_resume_clock(void) {
+  g_settings = (Settings){.autoHideFullscreen = 1};
+  memset(g_pets, 0, sizeof(g_pets));
+  Pet* pet = &g_pets[0];
+  pet->visible = 1;
+  begin_pet_state(pet, STATE_SIT);
+  g_fullscreenHidden = 1;
+  for (nowMs = 200; nowMs <= 600; nowMs += 200) update_all();
+  assert(!g_fullscreenHidden);
+  assert(pet->behavior.elapsedTicks == 0);
+  nowMs = 640; update_all();
+  g_settings.paused = 1;
+  nowMs = 659; update_all();
+  g_settings.paused = 0;
+  nowMs = 669; update_all();
+  assert(pet->behavior.elapsedTicks == 1);
+  g_pets[1].visible = 1;
+  begin_pet_state(&g_pets[1], STATE_SLEEP);
+  pet->dragging = 1;
+  nowMs += 141; update_all();
+  pet->dragging = 0;
+  nowMs += 9; update_all();
+  assert(pet->behavior.elapsedTicks == 1 && g_pets[1].behavior.elapsedTicks == 3);
+  nowMs += 41; update_all();
+  assert(pet->behavior.elapsedTicks == 2);
+  pet->visible = 0;
+  nowMs += 149; update_all();
+  pet->visible = 1;
+  nowMs += 1; update_all();
+  assert(pet->behavior.elapsedTicks == 2);
+}
+
+static Pet* reset_interaction(void) {
+  g_settings = (Settings){.sizeIndex = 1, .speedIndex = 1};
+  g_fullscreenHidden = g_interactionCooldown = g_interactionMs = 0;
+  g_lastUpdateMs = nowMs;
+  for (int i = 0; i < PET_COUNT; i++) {
+    Pet* pet = &g_pets[i];
+    *pet = (Pet){.id = i, .visible = 1, .x = 100 + i * 10, .y = 100, .baseY = 100, .direction = 1};
+    pet_behavior_init(&pet->behavior, i + 1, 120);
+  }
+  return &g_pets[0];
+}
+
+static void check_meeting_clock(void) {
+  /* The first meeting is at 50 ms. The new action owns the next 33 ms,
+     whether the timer delivers one interval or two. */
+  for (int split = 0; split <= 83; split++) {
+    Pet* a = reset_interaction();
+    update_simulation(split);
+    update_simulation(83 - split);
+    assert(a->behavior.state == STATE_ALERT && a->behaviorMs == 33 && g_pets[1].behaviorMs == 33);
+    update_simulation(17);
+    assert(a->behavior.elapsedTicks == 1 && a->loveTicks == 63 && g_interactionCooldown == 599);
+  }
+
+  /* A previous drag can put the pair clock ahead of either individual.
+     With this seed the walk would end in a sit at t=50 if uninterrupted. */
+  Pet* a = reset_interaction();
+  a->behavior.randomState = 1;
+  a->behavior.ticksRemaining = 1;
+  g_pets[1].behaviorMs = 25;
+  g_interactionMs = 49;
+  update_simulation(50);
+  assert(a->behavior.state == STATE_ALERT && a->behaviorMs == 49 && a->loveTicks == 64);
+  assert(g_pets[1].behaviorMs == 49 && g_pets[1].behavior.elapsedTicks == 0);
+  update_simulation(1);
+  assert(a->behavior.elapsedTicks == 1 && g_pets[1].behavior.elapsedTicks == 1);
+
+  /* At equal deadlines, individual state changes still precede the meeting. */
+  a = reset_interaction();
+  a->behavior.randomState = 1;
+  a->behavior.ticksRemaining = 1;
+  update_simulation(50);
+  assert(a->behavior.state == STATE_SIT && g_interactionCooldown == 0);
+}
+
+static void check_menu_motion(void) {
+  const int actions[] = {STATE_WALK, STATE_RUN};
+  for (int i = 0; i < 2; i++) {
+    Pet* pet = reset_interaction();
+    g_pets[1].visible = 0;
+    begin_pet_state(pet, STATE_SLEEP);
+    nowMs += 200;
+    handle_menu(ID_YURI_ACTION_BASE + actions[i]);
+    assert(pet->x == 100 && pet->reference.phaseUnits == 0);
+    nowMs += 33;
+    update_all();
+    assert(pet->reference.phaseUnits == (i ? 132u : 66u) && pet->x == (i ? 106 : 101));
+  }
+}
+
+static POINT cursor;
+static HWND captured;
+static int failCapture, failPosition;
+static LONG_PTR MSABI pet_data(HWND window, int index) {
+  assert(window == (HWND)1 && index == GWLP_USERDATA);
+  return (LONG_PTR)&g_pets[0];
+}
+static HWND MSABI set_capture(HWND window) {
+  HWND previous = captured;
+  if (!failCapture) captured = window;
+  return previous;
+}
+static HWND MSABI get_capture(void) { return captured; }
+static BOOL MSABI cursor_pos(POINT* point) { *point = cursor; return TRUE; }
+static BOOL MSABI screen_position(HWND window, POINT* point) {
+  assert(window == (HWND)1);
+  if (failPosition) return FALSE;
+  point->x += g_pets[0].x;
+  point->y += g_pets[0].y;
+  return TRUE;
+}
+void* __imp_GetWindowLongPtrW = pet_data;
+void* __imp_SetCapture = set_capture;
+void* __imp_GetCapture = get_capture;
+void* __imp_GetCursorPos = cursor_pos;
+void* __imp_ClientToScreen = screen_position;
+
+static void mouse_event(UINT msg, int x, int y) {
+  cursor = (POINT){x, y};
+  DWORD client = (WORD)(x - g_pets[0].x) | ((DWORD)(WORD)(y - g_pets[0].y) << 16);
+  PetProc((HWND)1, msg, 0, client);
+}
+
+static void check_drag_coordinates(void) {
+  Pet* pet = reset_interaction();
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  mouse_event(WM_MOUSEMOVE, 152, 148);
+  assert(pet->dragging && !pet->dragMoved && pet->x == 100 && pet->baseY == 100);
+  mouse_event(WM_LBUTTONUP, 152, 148);
+  assert(pet->behavior.state == STATE_PAW && pet->x == 100 && pet->y == 100);
+
+  /* The last motion can arrive only in the release message. */
+  pet = reset_interaction();
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  mouse_event(WM_LBUTTONUP, -50, 153);
+  assert(!pet->dragging && pet->dragMoved && pet->behavior.state == STATE_WALK);
+  assert(pet->x == -100 && pet->baseY == 103 && !pet->loveTicks);
+
+  pet = reset_interaction();
+  g_settings.paused = 1;
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  mouse_event(WM_MOUSEMOVE, 153, 150);
+  assert(pet->dragMoved && pet->x == 103);
+  mouse_event(WM_LBUTTONUP, 151, 151);
+  assert(pet->x == 101 && pet->baseY == 101 && pet->behavior.state == STATE_WALK);
+
+  pet = reset_interaction();
+  failCapture = 1;
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  failCapture = 0;
+  assert(!pet->dragging && !captured);
+  mouse_event(WM_LBUTTONUP, 150, 150);
+  assert(pet->behavior.state == STATE_WALK && !pet->loveTicks);
+
+  /* A failed conversion on button-up cancels without inventing a click. */
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  assert(pet->dragging);
+  failPosition = 1;
+  mouse_event(WM_LBUTTONUP, 150, 150);
+  failPosition = 0;
+  assert(!pet->dragging && !captured && !pet->loveTicks && pet->x == 100);
+  g_settings.clickThrough = 1;
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  assert(!pet->dragging && !captured);
+}
+
+static int releases;
+static BOOL MSABI release_capture(void) {
+  captured = NULL;
+  releases++;
+  assert(!g_pets[0].dragging);
+  end_drag(&g_pets[0], WM_CAPTURECHANGED);
+  return TRUE;
+}
+void* __imp_ReleaseCapture = release_capture;
+
+static void check_drag_exit(void) {
+  Pet* pet = &g_pets[0];
+  const UINT messages[] = {WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONUP, WM_LBUTTONUP};
+  for (int i = 0; i < 4; i++) {
+    pet->dragging = 1;
+    pet->dragMoved = i == 2;
+    int before = writes;
+    end_drag(pet, messages[i]);
+    assert(!pet->dragging && writes == before + 11);
+    assert(pet->behavior.state == (i == 3 ? STATE_PAW : STATE_SIT));
+    assert(pet->loveTicks == (i == 3 ? 70 : 0));
+  }
+  assert(releases == 3);
+}
+
+/* Other imports reachable through the window procedures. */
+void* __imp_PostMessageW, *__imp_SetForegroundWindow, *__imp_DestroyMenu, *__imp_TrackPopupMenu;
+void* __imp_RegCreateKeyExW, *__imp_RegQueryValueExW, *__imp_RegCloseKey, *__imp_RegSetValueExW;
+void* __imp_GetModuleFileNameW, *__imp_RegDeleteValueW, *__imp_MessageBoxIndirectW;
+void* __imp_DestroyWindow, *__imp_PostQuitMessage, *__imp_KillTimer;
+static LRESULT MSABI default_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  (void)w; (void)msg; (void)wp; (void)lp;
+  return 0;
+}
+void* __imp_DefWindowProcW = default_proc;
+
+static void check_display_change(void) {
+  const UINT displayChange = 0x007e, settingChange = 0x001a, setWorkArea = 0x002f;
+  RECT original = workArea;
+  int before = writes;
+  g_settings = (Settings){.sizeIndex = 1, .paused = 1};
+  Pet* a = &g_pets[0], *b = &g_pets[1];
+  *a = (Pet){.visible = 1, .x = -1600, .baseY = 870, .direction = -1};
+  *b = (Pet){.id = 1, .x = 1400, .baseY = 900, .direction = 1};
+  begin_pet_state(a, STATE_JUMP);
+  a->behavior.elapsedTicks = JUMP_TICKS / 2;
+  a->behaviorMs = 27;
+  a->y = a->baseY - 74;
+  begin_pet_state(b, STATE_SLEEP);
+  PetBehavior jump = a->behavior, sleep = b->behavior;
+  workArea = (RECT){0, 0, 1280, 720};
+  g_positionsReady = 0;
+  ControllerProc(NULL, displayChange, 0, 0);
+  assert(a->x == -1600 && b->x == 1400);
+  g_positionsReady = 1;
+  ControllerProc(NULL, displayChange, 0, 0);
+  assert(a->x == 0 && a->baseY == 720 - 184 && a->y == a->baseY - 74);
+  assert(b->x == 1280 - 224 && b->baseY == 720 - 184 && b->y == b->baseY);
+  assert(!b->visible && a->direction == -1 && b->direction == 1);
+
+  workArea = (RECT){-1280, -100, 0, 600};
+  b->dragging = 1;
+  ControllerProc(NULL, settingChange, 42, 0);
+  assert(a->x == 0); /* Unrelated system setting. */
+  ControllerProc(NULL, settingChange, setWorkArea, 0);
+  assert(a->x == -224 && a->baseY == 600 - 184);
+  assert(b->x == 1056 && b->dragging);
+  b->dragging = 0;
+  a->x = -600;
+  ControllerProc(NULL, displayChange, 0, 0);
+  assert(a->x == -600 && b->x == -224);
+  workArea = (RECT){0};
+  ControllerProc(NULL, displayChange, 0, 0);
+  assert(a->x == -600 && b->x == -224 && a->baseY == 416);
+  assert(!memcmp(&a->behavior, &jump, sizeof(jump)) && a->behaviorMs == 27);
+  assert(!memcmp(&b->behavior, &sleep, sizeof(sleep)) && writes == before);
+  g_settings.paused = 0;
+  begin_pet_state(a, STATE_WALK);
+  a->motionFresh = 0;
+  update_reference_walk(a, 150);
+  assert(a->x == -600 && a->reference.slot == 0 && a->reference.phaseUnits == 0);
+  workArea = original;
+}
+
+static void check_resize_failure(Pet* pet) {
+  BYTE* original = pet->pixels;
+  BYTE* cache = pet->frameCache;
+  int size = pet->surfaceSize;
+  failDib = 1;
+  assert(!create_pet_surface(pet, size + 1));
+  failDib = 0;
+  assert(pet->pixels == original && pet->surfaceSize == size && liveBitmaps == 1);
+  failSelect = 1;
+  assert(!create_pet_surface(pet, size + 1));
+  failSelect = 0;
+  assert(pet->pixels == original && pet->frameCache == cache && liveBitmaps == 1);
+}
 
 static BYTE* test_sprite(int frame) {
   BYTE* pixels = calloc(1, SOURCE_W * SOURCE_H * 4);
@@ -128,7 +448,7 @@ static void check_sprite_slots(void) {
   enum { count = 62, pixels = SOURCE_W * SOURCE_H, header = 28 + count * 8,
          frameBytes = 5 + (pixels - 1 + 126) / 127 };
   size_t bytes = header + count * frameBytes;
-  BYTE* blob = calloc(1, bytes);
+  BYTE* blob = calloc(1, bytes + 1);
   assert(blob);
   memcpy(blob, "MKCT", 4);
   const DWORD geometry[] = {2, SOURCE_W, SOURCE_H, 2, 15, 32};
@@ -148,10 +468,33 @@ static void check_sprite_slots(void) {
     for (int i = 0; i < 16; i++)
       assert(frame_pixels(cat, 15+i)[0] == 30+cat*16+i);
   }
-  free_sprites(); free(blob);
+  free_sprites();
+  assert(!decode_sprites(blob, bytes - 1)); /* Truncated last frame. */
+  assert(!decode_sprites(blob, header - 1));
+  DWORD originalOffset, firstOffset;
+  memcpy(&originalOffset, blob + 36, 4);
+  memcpy(&firstOffset, blob + 28, 4);
+  memcpy(blob + 36, &firstOffset, 4); /* Two slots alias one valid payload. */
+  assert(!decode_sprites(blob, bytes));
+  memcpy(blob + 36, &originalOffset, 4);
+  assert(!decode_sprites(blob, bytes + 1)); /* Unreferenced trailing data. */
+  assert(!g_spriteMemory && !g_frames[0][0] && !g_runFrames[1][15]);
+  assert(decode_sprites(blob, bytes));
+  free_sprites();
+  blob[bytes-1] = 0;
+  assert(!decode_sprites(blob, bytes));
+  assert(!g_spriteMemory && !g_frames[0][0] && !g_runFrames[1][15]);
+  free(blob);
 }
 
 int main(void) {
+  check_settings_lifetime();
+  check_resume_clock();
+  check_drag_exit();
+  check_drag_coordinates();
+  check_menu_motion();
+  check_meeting_clock();
+  check_display_change();
   check_sprite_slots();
   for (int cat = 0; cat < 2; cat++) {
   uploads = moves = allocations = 0;
@@ -170,6 +513,7 @@ int main(void) {
     g_settings.sizeIndex = sizeIndex;
     int size = g_sizes[sizeIndex];
     assert(create_pet_surface(&pet, size));
+    if (!sizeIndex) check_resize_failure(&pet);
     for (int dir = 0; dir < 2; dir++) for (int slot = 0; slot < cacheCount; slot++) {
       BYTE* cache = pet.frameCache + (dir * cacheCount + slot) * size * size * 4;
       for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
@@ -199,7 +543,7 @@ int main(void) {
   pet.direction = -1; render_pet(&pet);
   int frozen = uploads + moves;
   g_settings.paused = 1; pet.behavior.state = STATE_WALK;
-  for (int i = 0; i < 50; i++) { g_clockAccumulator = (unsigned int)i; render_pet(&pet); }
+  for (int i = 0; i < 50; i++) { pet.behaviorMs = (unsigned int)i; render_pet(&pet); }
   assert(uploads + moves == frozen);
   /* Actual reference integration: pause/hide/drag never consume a frame;
      renderer uses the clock's stored frame, including after speed changes. */
@@ -227,7 +571,8 @@ int main(void) {
     render_pet(&pet);
     assert(pet.renderedFrame == pet.frame);
   }
-  assert(pet.x == 100 + (cat == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE) * g_sizes[g_settings.sizeIndex] / 256);
+  int stride = cat == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;
+  assert(pet.x == 100 + stride * g_sizes[g_settings.sizeIndex] / 256);
   /* Both walking speeds hold one complete drawing until the next frame.
      Check every slot, including the last-to-first transition, in both directions. */
   for (int dir = -1; dir <= 1; dir += 2) {
@@ -417,6 +762,7 @@ int main(void) {
   pet.visible = 0; pet.frame = 6; render_pet(&pet);
   assert(uploads + moves == frozen);
   destroy_pet_surface(&pet);
+  assert(liveBitmaps == 0);
   for (int frame = 0; frame < FRAME_COUNT; frame++) free(g_frames[cat][frame]);
   for (int i = 0; i < (int)RUN_POSES; i++) free(g_runFrames[cat][i]);
   }

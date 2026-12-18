@@ -162,7 +162,9 @@ def main() -> None:
                     pose = poses[int(cycles * len(poses)) % len(poses)]
                 else:
                     pose = cat['rest'][action]
-                canvas.alpha_composite(pose, (x, GROUND_Y - bottom * DISPLAY_SIZE // cell_size))
+                # Match the exclusive bottom used by ground_offset in main.c.
+                offset = (bottom * DISPLAY_SIZE + cell_size - 1) // cell_size
+                canvas.alpha_composite(pose, (x, GROUND_Y - offset))
                 ImageDraw.Draw(canvas).text((x + DISPLAY_SIZE // 2, 412), label,
                                            anchor='mt', font=name_font, fill='#355448')
             if action == 'run':

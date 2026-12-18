@@ -1,0 +1,5 @@
+/source/build/
+/source/dist/
+/source/node_modules/
+__pycache__/
+/mknkDesktopCats_v*_Windows_x64.zip

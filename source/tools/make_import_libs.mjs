@@ -13,14 +13,15 @@ const imports = {
     'ExitProcess', 'GetModuleHandleW', 'GetTickCount64', 'GetLastError',
     'CreateMutexW', 'CloseHandle', 'GetProcessHeap', 'HeapAlloc', 'HeapFree',
     'GetEnvironmentVariableW', 'CreateDirectoryW', 'GetModuleFileNameW',
-    'GetPrivateProfileIntW', 'WritePrivateProfileStringW'
+    'GetPrivateProfileIntW', 'WritePrivateProfileStringW',
+    'GetFileAttributesW', 'GetTempFileNameW', 'CopyFileW', 'MoveFileExW', 'DeleteFileW'
   ],
   user32: [
-    'RegisterClassExW', 'CreateWindowExW', 'DefWindowProcW', 'ShowWindow',
+    'RegisterClassExW', 'RegisterWindowMessageW', 'CreateWindowExW', 'DefWindowProcW', 'ShowWindow',
     'UpdateWindow', 'DestroyWindow', 'PostQuitMessage', 'GetMessageW',
     'TranslateMessage', 'DispatchMessageW', 'SetTimer', 'KillTimer',
     'UpdateLayeredWindow', 'GetDC', 'ReleaseDC', 'SetWindowPos',
-    'GetSystemMetrics', 'GetCursorPos', 'SetCapture', 'ReleaseCapture',
+    'GetSystemMetrics', 'GetCursorPos', 'ClientToScreen', 'SetCapture', 'GetCapture', 'ReleaseCapture',
     'LoadIconW', 'LoadImageW', 'DestroyIcon', 'LoadCursorW', 'CreatePopupMenu', 'AppendMenuW',
     'TrackPopupMenu', 'DestroyMenu', 'GetWindowRect', 'MonitorFromWindow', 'MonitorFromRect',
     'GetMonitorInfoW', 'GetForegroundWindow', 'GetShellWindow', 'GetDesktopWindow',

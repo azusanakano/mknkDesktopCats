@@ -39,10 +39,10 @@ gcc -c -std=gnu11 -m64 -mabi=ms -mcmodel=large -mno-red-zone -fshort-wchar \
 
 ld -mi386pep --subsystem windows --entry WinMainCRTStartup --image-base 0x140000000 \
   --disable-runtime-pseudo-reloc --disable-auto-import --dynamicbase --nxcompat \
+  --strip-all --no-insert-timestamp \
   -o "$dist_dir/mknkDesktopCats.exe" "$build_dir/main.o" "$build_dir/sprites_blob.o" "$build_dir/version_resource.o" \
   "$build_dir/imports/libkernel32.a" "$build_dir/imports/libuser32.a" \
   "$build_dir/imports/libgdi32.a" "$build_dir/imports/libshell32.a" \
   "$build_dir/imports/libadvapi32.a"
 
-strip "$dist_dir/mknkDesktopCats.exe" || true
 echo "built: $dist_dir/mknkDesktopCats.exe"
