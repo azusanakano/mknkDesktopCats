@@ -79,8 +79,7 @@ static void update_reference_walk(Pet* pet, unsigned int elapsed) {
   RECT area;
   if (!pet_active(pet)) return;
   if (!pet_behavior_moves(&pet->behavior)) return;
-  get_work_area(pet, &area);
-  if (area.left >= area.right || area.top >= area.bottom) return;
+  if (!get_work_area(pet, &area)) return;
   /* Time spent in the previous resting action must not advance a new walk. */
   if (pet->motionFresh) { pet->motionFresh = 0; elapsed = 0; }
   if (pet->behavior.state == STATE_RUN) elapsed *= 2u;

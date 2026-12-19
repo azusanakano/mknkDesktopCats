@@ -5,7 +5,8 @@
 #include "../src/main.c"
 
 static int current[11], staged[11], pending, saves, attempted, failAt, failRename;
-static int exists = 1, readOnly, noDirectory, noTemp, failCopy;
+static int exists = 1, readOnly, noTemp, failCopy, directoryCalls;
+static const WCHAR* appData = L"C:\\Test";
 static DWORD lastError;
 static const WCHAR* const keys[] = {
   L"yuri-visible", L"onyankopon-visible", L"paused", L"click-through", L"auto-hide-fullscreen",
@@ -18,12 +19,14 @@ static int same(const WCHAR* a, const WCHAR* b) {
 
 static DWORD MSABI environment(const WCHAR* name, WCHAR* path, DWORD size) {
   assert(same(name, L"APPDATA"));
-  if (noDirectory) return 0;
-  wide_copy(path, L"C:\\Test", size);
+  if (!appData) return 0;
+  if (wide_len(appData) >= size) return wide_len(appData) + 1;
+  wide_copy(path, appData, size);
   return wide_len(path);
 }
 static BOOL MSABI mkdir_stub(const WCHAR* path, void* security) {
-  assert(same(path, L"C:\\Test\\mknkDesktopCats") && !security);
+  assert(same(path, g_settingsDirectory) && !security);
+  directoryCalls++;
   return TRUE;
 }
 static DWORD MSABI attributes(const WCHAR* path) {
@@ -121,11 +124,23 @@ int main(void) {
   }
   save_settings();
   assert(!pending && saves == 2 && current[0] == 0 && current[10] == 85);
-  noDirectory = 1;
+  WCHAR tooLong[521];
+  for (int i = 0; i < 520; i++) tooLong[i] = 'a';
+  tooLong[520] = 0;
+  const WCHAR* invalid[] = {NULL, L"", tooLong, L"relative", L"C:relative", L"\\root", L"/root"};
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+    appData = invalid[i];
+    init_settings_path();
+    attempted = 0;
+    save_settings();
+    assert(!attempted && !pending && !g_settingsPath[0] && directoryCalls == 1);
+  }
+  appData = L"\\\\server\\share\\profile";
   init_settings_path();
-  attempted = 0;
-  save_settings();
-  assert(!attempted && !pending && !g_settingsPath[0]);
-  puts("settings: first save, 11 interrupted writes, copy and replace failures, cleanup and retry PASS");
+  assert(same(g_settingsPath, L"\\\\server\\share\\profile\\mknkDesktopCats\\settings.ini"));
+  appData = L"d:/profiles";
+  init_settings_path();
+  assert(same(g_settingsPath, L"d:/profiles\\mknkDesktopCats\\settings.ini") && directoryCalls == 3);
+  puts("settings: absolute profile paths, interrupted writes, copy and replace failures, cleanup and retry PASS");
   return 0;
 }

@@ -8,7 +8,8 @@
 
 static int uploads, moves;
 static int allocations;
-static int failDib, failSelect, liveBitmaps;
+static int failDib, failSelect, failDc, failScreen, failHeap;
+static int liveBitmaps, liveDcs, screenDcs, positions;
 static unsigned int requestedTimer;
 static int timerChanges;
 static UINT_PTR MSABI set_timer(HWND hwnd, UINT_PTR id, UINT ms, void* callback) {
@@ -16,23 +17,40 @@ static UINT_PTR MSABI set_timer(HWND hwnd, UINT_PTR id, UINT ms, void* callback)
 }
 void* __imp_SetTimer = set_timer;
 static void* MSABI heap_alloc(HANDLE h, DWORD flags, SIZE_T size) {
-  (void)h; (void)flags; allocations++; return calloc(1, (size_t)size);
+  (void)h; (void)flags; allocations++;
+  if (failHeap && !--failHeap) return NULL;
+  return calloc(1, (size_t)size);
 }
 static BOOL MSABI heap_free(HANDLE h, DWORD flags, void* p) {
   (void)h; (void)flags; free(p); return TRUE;
 }
-static HDC MSABI get_dc(HWND w) { (void)w; return (HDC)1; }
-static int MSABI release_dc(HWND w, HDC dc) { (void)w; (void)dc; return 1; }
-static HDC MSABI create_dc(HDC dc) { return dc; }
+static HDC MSABI get_dc(HWND w) {
+  assert(!w);
+  if (failScreen && !--failScreen) return NULL;
+  screenDcs++;
+  return (HDC)1;
+}
+static int MSABI release_dc(HWND w, HDC dc) {
+  assert(!w && dc == (HDC)1 && screenDcs > 0);
+  screenDcs--;
+  return 1;
+}
+static HDC MSABI create_dc(HDC dc) {
+  assert(dc == (HDC)1);
+  if (failDc && !--failDc) return NULL;
+  liveDcs++;
+  return (HDC)2;
+}
 static HGDIOBJ MSABI select_object(HDC dc, HGDIOBJ object) {
-  (void)dc; (void)object; return failSelect ? NULL : (HGDIOBJ)1;
+  assert(dc == (HDC)2 && object);
+  return failSelect && !--failSelect ? NULL : (HGDIOBJ)1;
 }
 static BOOL MSABI delete_object(HGDIOBJ o) { liveBitmaps--; free(o); return TRUE; }
-static BOOL MSABI delete_dc(HDC dc) { (void)dc; return TRUE; }
+static BOOL MSABI delete_dc(HDC dc) { assert(dc == (HDC)2); liveDcs--; return TRUE; }
 static HBITMAP MSABI create_dib(HDC dc, const BITMAPINFO* info, UINT colors,
                                 void** pixels, HANDLE section, DWORD offset) {
   (void)dc; (void)colors; (void)section; (void)offset;
-  if (failDib) return NULL;
+  if (failDib && !--failDib) return NULL;
   *pixels = calloc(1, (size_t)info->bmiHeader.biWidth * -info->bmiHeader.biHeight * 4);
   if (*pixels) liveBitmaps++;
   return *pixels;
@@ -95,7 +113,19 @@ static HWND MSABI no_foreground(void) { return NULL; }
 void* __imp_GetTickCount64 = get_ticks;
 void* __imp_GetForegroundWindow = no_foreground;
 void* __imp_GetShellWindow, *__imp_GetDesktopWindow, *__imp_IsWindowVisible, *__imp_GetWindowRect;
-void* __imp_SetWindowLongPtrW, *__imp_ShowWindow, *__imp_SetWindowPos;
+static BOOL MSABI show_window(HWND w, int mode) { (void)w; (void)mode; return TRUE; }
+static BOOL MSABI set_position(HWND w, HWND after, int x, int y, int cx, int cy, UINT flags) {
+  (void)w; (void)after; (void)x; (void)y; (void)flags;
+  assert(cx == cy && cx == g_sizes[g_settings.sizeIndex]);
+  positions++;
+  return TRUE;
+}
+static LONG_PTR MSABI set_style(HWND w, int index, LONG_PTR style) {
+  (void)w; (void)style; assert(index == GWL_EXSTYLE); return 0;
+}
+void* __imp_SetWindowLongPtrW = set_style;
+void* __imp_ShowWindow = show_window;
+void* __imp_SetWindowPos = set_position;
 void* __imp_Shell_NotifyIconW, *__imp_LoadIconW;
 
 static int writes;
@@ -131,6 +161,12 @@ static void check_settings_lifetime(void) {
   assert(writes == 0);
   g_settings.yuriX = -120;
   g_settings.yuriY = 40;
+  RECT savedArea = workArea;
+  workArea = (RECT){0};
+  init_pet_positions();
+  save_settings();
+  assert(!g_positionsReady && !writes && g_pets[0].x == -120);
+  workArea = savedArea;
   init_pet_positions();
   save_settings();
   assert(writes == 11);
@@ -235,6 +271,7 @@ static POINT cursor;
 static HWND captured;
 static int failCapture, failPosition;
 static LONG_PTR MSABI pet_data(HWND window, int index) {
+  if (index == GWL_EXSTYLE) return 0;
   assert(window == (HWND)1 && index == GWLP_USERDATA);
   return (LONG_PTR)&g_pets[0];
 }
@@ -392,17 +429,17 @@ static void check_display_change(void) {
 }
 
 static void check_resize_failure(Pet* pet) {
-  BYTE* original = pet->pixels;
+  BYTE* original = pet->surface.pixels;
   BYTE* cache = pet->frameCache;
-  int size = pet->surfaceSize;
+  int size = pet->surface.size;
   failDib = 1;
   assert(!create_pet_surface(pet, size + 1));
   failDib = 0;
-  assert(pet->pixels == original && pet->surfaceSize == size && liveBitmaps == 1);
+  assert(pet->surface.pixels == original && pet->surface.size == size && liveBitmaps == 1);
   failSelect = 1;
   assert(!create_pet_surface(pet, size + 1));
   failSelect = 0;
-  assert(pet->pixels == original && pet->frameCache == cache && liveBitmaps == 1);
+  assert(pet->surface.pixels == original && pet->frameCache == cache && liveBitmaps == 1);
 }
 
 static BYTE* test_sprite(int frame) {
@@ -416,14 +453,14 @@ static BYTE* test_sprite(int frame) {
 }
 
 static void check_heart_silhouette(Pet* pet) {
-  int size = pet->surfaceSize;
+  int size = pet->surface.size;
   int scale = size == 288 ? 2 : 1;
   int width = 17 * scale, left = size / 2 - width / 2;
   int previousWidth = 0;
   pet->loveTicks = 1;
   render_pet(pet);
   for (int y = 0; y < 13 * scale; y++) {
-    const BYTE* row = pet->pixels + ((8 + y) * size + left) * 4;
+    const BYTE* row = pet->surface.pixels + ((8 + y) * size + left) * 4;
     int spans = 0, painted = 0, previous = 0;
     for (int x = 0; x < width; x++) {
       /* The test sprite has the frame number in every green channel. */
@@ -440,6 +477,135 @@ static void check_heart_silhouette(Pet* pet) {
   }
   assert(previousWidth == scale);
   pet->loveTicks = 0;
+}
+
+static void open_test_windows(void) {
+  reset_interaction();
+  for (int i = 0; i < PET_COUNT; i++) {
+    Pet* pet = &g_pets[i];
+    pet->hwnd = (HWND)(LONG_PTR)(i + 1);
+    assert(create_pet_surface(pet, 224));
+    render_pet(pet);
+  }
+}
+
+static void close_test_windows(void) {
+  for (int i = 0; i < PET_COUNT; i++) {
+    destroy_pet_surface(&g_pets[i]);
+    g_pets[i].hwnd = NULL;
+  }
+  assert(!liveBitmaps && !liveDcs && !screenDcs);
+}
+
+static void check_resize_menu(void) {
+  open_test_windows();
+  g_settings.paused = 1;
+  Pet original[PET_COUNT];
+  memcpy(original, g_pets, sizeof(original));
+  int before = writes, positioned = positions, sent = uploads;
+  int* failures[] = {&failDib, &failSelect, &failDc, &failScreen};
+  for (int i = 0; i < 4; i++) for (int target = 2; target >= 1; target--) {
+    *failures[i] = target;
+    handle_menu(ID_SIZE_LARGE);
+    assert(!*failures[i]);
+    assert(g_settings.sizeIndex == 1 && writes == before && positions == positioned && uploads == sent);
+    assert(liveBitmaps == 2 && liveDcs == 2 && !screenDcs);
+    for (int j = 0; j < PET_COUNT; j++) {
+      Pet* p = &g_pets[j];
+      assert(p->x == original[j].x && p->y == original[j].y && p->baseY == original[j].baseY);
+      assert(p->surface.pixels == original[j].surface.pixels && p->frameCache == original[j].frameCache);
+      assert(p->surface.size == 224 && p->rendered);
+    }
+  }
+
+  /* A cache miss is recoverable. Both surfaces must still be rendered. */
+  failHeap = 1;
+  handle_menu(ID_SIZE_LARGE);
+  assert(g_settings.sizeIndex == 2 && writes == before + 11 && uploads == sent + 2);
+  assert(!g_pets[0].frameCache && g_pets[1].frameCache);
+  for (int j = 0; j < PET_COUNT; j++) {
+    Pet* p = &g_pets[j];
+    assert(p->x == original[j].x - 32 && p->baseY + 237 == original[j].baseY + 184);
+    assert(p->rendered && p->surface.size == 288 && p->surface.pixels[0] == 15 * j);
+  }
+  handle_menu(ID_SIZE_NORMAL);
+  assert(g_pets[0].frameCache && g_pets[0].x == 100 && g_pets[0].baseY == 100);
+  int allocated = allocations;
+  handle_menu(ID_SIZE_NORMAL);
+  assert(allocations == allocated);
+  handle_menu(ID_ONY_VISIBLE);
+  handle_menu(ID_SIZE_SMALL);
+  assert(!g_pets[1].visible && g_pets[1].surface.size == 176 && !g_pets[1].rendered);
+  handle_menu(ID_ONY_VISIBLE);
+  assert(g_pets[1].rendered && g_pets[1].surface.pixels[0] == 15);
+  close_test_windows();
+}
+
+static void check_drag_interruptions(void) {
+  const UINT commands[] = {ID_YURI_VISIBLE, ID_CLICK_THROUGH, ID_RESET_POSITIONS, ID_SIZE_SMALL};
+  for (int i = 0; i < 4; i++) {
+    open_test_windows();
+    Pet* pet = &g_pets[0];
+    int before = writes, released = releases;
+    mouse_event(WM_LBUTTONDOWN, 150, 150);
+    if (i != 1) mouse_event(WM_MOUSEMOVE, 180, 180);
+    assert(pet->dragging && captured == pet->hwnd);
+    handle_menu(commands[i]);
+    assert(!pet->dragging && !captured && releases == released + 1);
+    assert(writes == before + 11);
+    int x = pet->x, y = pet->baseY;
+    if (i == 2) assert(x == workArea.left + 70 && y == workArea.bottom - 184);
+    if (i == 3) assert(x == 154 && y == 130 + 184 - 145);
+    mouse_event(WM_MOUSEMOVE, 250, 260);
+    mouse_event(WM_LBUTTONUP, 250, 260);
+    assert(pet->x == x && pet->baseY == y && !pet->loveTicks && writes == before + 11);
+    close_test_windows();
+  }
+  open_test_windows();
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  failDib = 2;
+  handle_menu(ID_SIZE_LARGE);
+  assert(g_pets[0].dragging && captured == g_pets[0].hwnd && g_settings.sizeIndex == 1);
+  g_fullscreenHidden = 1;
+  update_visibility();
+  assert(!captured && !g_pets[0].dragging);
+  g_fullscreenHidden = 0;
+  update_visibility();
+  mouse_event(WM_LBUTTONDOWN, 150, 150);
+  mouse_event(WM_MOUSEMOVE, 3000, 3000);
+  ControllerProc(NULL, WM_QUERYENDSESSION, 0, 0);
+  assert(!captured && !g_pets[0].dragging);
+  assert(g_pets[0].x == workArea.right - 224 && g_pets[0].baseY == workArea.bottom - 184);
+  mouse_event(WM_LBUTTONDOWN, 1800, 960);
+  captured = (HWND)2; /* Capture has already transferred to another window. */
+  PetProc(g_pets[0].hwnd, WM_CLOSE, 0, 0);
+  assert(captured == (HWND)2 && !g_pets[0].dragging && !g_pets[0].visible);
+  captured = NULL;
+  close_test_windows();
+}
+
+static void check_recall(void) {
+  Pet* pet = reset_interaction();
+  RECT original = workArea;
+  g_settings.paused = 1;
+  g_pets[1].visible = 0;
+  begin_pet_state(pet, STATE_JUMP);
+  pet->behavior.elapsedTicks = JUMP_TICKS / 2;
+  pet->y = pet->baseY - 74;
+  int before = writes;
+  workArea = (RECT){0};
+  handle_menu(ID_RESET_POSITIONS);
+  assert(pet->x == 100 && pet->baseY == 100 && pet->y == 26 && writes == before);
+  assert(!g_pets[1].visible && g_pets[1].x == 110);
+  workArea = original;
+  handle_menu(ID_RESET_POSITIONS);
+  assert(g_pets[1].visible && writes == before + 11);
+  assert(pet->baseY == original.bottom - 184 && pet->y == pet->baseY - 74);
+  assert(pet->behavior.elapsedTicks == JUMP_TICKS / 2);
+  workArea = (RECT){-150, -120, -50, -20};
+  handle_menu(ID_RESET_POSITIONS);
+  assert(pet->x == -150 && g_pets[1].x == -150 && pet->baseY == -120);
+  workArea = original;
 }
 
 /* Put the RLE slot number in the first pixel of each frame. This checks
@@ -468,6 +634,9 @@ static void check_sprite_slots(void) {
     for (int i = 0; i < 16; i++)
       assert(frame_pixels(cat, 15+i)[0] == 30+cat*16+i);
   }
+  /* Exercise the two-window code against these independently tagged slots. */
+  check_resize_menu();
+  check_drag_interruptions();
   free_sprites();
   assert(!decode_sprites(blob, bytes - 1)); /* Truncated last frame. */
   assert(!decode_sprites(blob, header - 1));
@@ -495,6 +664,7 @@ int main(void) {
   check_menu_motion();
   check_meeting_clock();
   check_display_change();
+  check_recall();
   check_sprite_slots();
   for (int cat = 0; cat < 2; cat++) {
   uploads = moves = allocations = 0;
@@ -586,12 +756,12 @@ int main(void) {
       for (int slot = 0; slot < WALK_FRAME_COUNT; slot++) {
         int oldX = pet.x, oldUploads = uploads, oldMoves = moves;
         update_reference_walk(&pet, half); render_pet(&pet);
-        assert(pet.renderedFrame == slot && pet.pixels[1] == slot);
+        assert(pet.renderedFrame == slot && pet.surface.pixels[1] == slot);
         assert((pet.x - oldX) * dir > 0 && uploads == oldUploads && moves == oldMoves + 1);
         update_reference_walk(&pet, half); render_pet(&pet);
         int next = (slot + 1) % WALK_FRAME_COUNT;
-        assert(pet.renderedFrame == next && pet.pixels[1] == next && uploads == oldUploads + 1);
-        assert(pet.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
+        assert(pet.renderedFrame == next && pet.surface.pixels[1] == next && uploads == oldUploads + 1);
+        assert(pet.surface.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
       }
       assert(pet.reference.slot == 0 && pet.reference.phaseUnits == 0);
     }
@@ -607,7 +777,7 @@ int main(void) {
       g_settings.speedIndex = speed;
       pet.direction = dir; pet.x = 300; pet.reference = (ReferenceWalk){0};
       begin_pet_state(&pet, state); update_reference_walk(&pet, 0); render_pet(&pet);
-      assert(pet.renderedFrame == firstRun && pet.pixels[1] == 64 + cat * RUN_POSES);
+      assert(pet.renderedFrame == firstRun && pet.surface.pixels[1] == 64 + cat * RUN_POSES);
       int last = 0, transitions = 0;
       int period = 2400 / g_speeds[speed] / (state == STATE_RUN ? 2 : 1);
       for (int ms = 1; ms <= period; ms++) {
@@ -616,8 +786,8 @@ int main(void) {
         if (expected != last) {
           render_pet(&pet); transitions++;
           assert(pet.renderedFrame == firstRun + expected);
-          assert(pet.pixels[1] == 64 + cat * RUN_POSES + expected);
-          assert(pet.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
+          assert(pet.surface.pixels[1] == 64 + cat * RUN_POSES + expected);
+          assert(pet.surface.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
           last = expected;
         }
       }
@@ -626,12 +796,12 @@ int main(void) {
       int afterLoop = pet.x;
       update_reference_walk(&pet, 250); render_pet(&pet);
       assert(pet.renderedFrame == firstRun + 1); /* Even a stalled timer shows the next pose. */
-      assert((pet.x - afterLoop) * dir <= (int)(RUN_STRIDE * pet.surfaceSize / (256 * RUN_POSES)) + 1);
+      assert((pet.x - afterLoop) * dir <= (int)(RUN_STRIDE * pet.surface.size / (256 * RUN_POSES)) + 1);
       BYTE* cache = pet.frameCache;
-      size_t bytes = (size_t)pet.surfaceSize * pet.surfaceSize * 4;
+      size_t bytes = (size_t)pet.surface.size * pet.surface.size * 4;
       int cacheIndex = pet.renderedFrame + (dir < 0 ? cacheCount : 0);
       pet.frameCache = NULL; pet.rendered = 0; render_pet(&pet);
-      assert(memcmp(pet.pixels, cache + cacheIndex * bytes, bytes) == 0);
+      assert(memcmp(pet.surface.pixels, cache + cacheIndex * bytes, bytes) == 0);
       pet.frameCache = cache;
       for (int mode = 0; mode < 4; mode++) {
         g_settings.paused = mode == 0; pet.visible = mode != 1;
@@ -693,7 +863,7 @@ int main(void) {
   /* Gesture phases share a base sprite. Ensure the compositor receives each
      change exactly once, and that the low-memory rendering path matches. */
   const int gestures[] = {STATE_SIT, STATE_PAW, STATE_TILT, STATE_BOW, STATE_LOOK, STATE_REVIEW, STATE_TYPE};
-  size_t imageBytes = (size_t)pet.surfaceSize * pet.surfaceSize * 4;
+  size_t imageBytes = (size_t)pet.surface.size * pet.surface.size * 4;
   BYTE* savedPixels = malloc(imageBytes);
   assert(savedPixels);
   for (unsigned int i = 0; i < sizeof(gestures) / sizeof(gestures[0]); i++) {
@@ -704,15 +874,15 @@ int main(void) {
       int oldPose = pet.renderedGesture, oldUploads = uploads;
       update_pet(&pet);
       int pose = gesture_pose(pet.behavior.state, pet.behavior.elapsedTicks);
-      if (pose != oldPose && !changes) memcpy(savedPixels, pet.pixels, imageBytes);
+      if (pose != oldPose && !changes) memcpy(savedPixels, pet.surface.pixels, imageBytes);
       render_pet(&pet);
       assert(pet.renderedGesture == pose && uploads == oldUploads + (pose != oldPose));
-      if (pose != oldPose && !changes && memcmp(savedPixels, pet.pixels, imageBytes)) {
+      if (pose != oldPose && !changes && memcmp(savedPixels, pet.surface.pixels, imageBytes)) {
         BYTE* cache = pet.frameCache;
-        memcpy(savedPixels, pet.pixels, imageBytes);
+        memcpy(savedPixels, pet.surface.pixels, imageBytes);
         pet.frameCache = NULL; pet.rendered = 0;
         render_pet(&pet);
-        assert(memcmp(savedPixels, pet.pixels, imageBytes) == 0);
+        assert(memcmp(savedPixels, pet.surface.pixels, imageBytes) == 0);
         pet.frameCache = cache;
         changes++;
       }
@@ -762,7 +932,7 @@ int main(void) {
   pet.visible = 0; pet.frame = 6; render_pet(&pet);
   assert(uploads + moves == frozen);
   destroy_pet_surface(&pet);
-  assert(liveBitmaps == 0);
+  assert(!liveBitmaps && !liveDcs && !screenDcs);
   for (int frame = 0; frame < FRAME_COUNT; frame++) free(g_frames[cat][frame]);
   for (int i = 0; i < (int)RUN_POSES; i++) free(g_runFrames[cat][i]);
   }

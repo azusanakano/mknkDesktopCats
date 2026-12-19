@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.12.5",
+  "version": "1.12.6",
   "cats": [
     {
       "name": "yuri",
@@ -832,8 +832,8 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11566080,
-  "exeSha256": "77372e7b7f38e9d5dbf458f3bb2bda4a3115a48afe346c14c50288bac666e770",
+  "exeBytes": 11567104,
+  "exeSha256": "967afdd57024745293964775919989a3c6779ef2eba0ccebd6df32e1db843ebb",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
@@ -845,8 +845,8 @@
   "preservedFromV190": {
     "result": "PASS",
     "logicFilesChecked": 6,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks",
-    "preservedMainFunctionsFromV1124": 61,
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks, paired resize, drag cancellation and work area validation",
+    "preservedMainFunctionsFromV1125": 55,
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "ordinaryWalkClockUnchanged": true,
@@ -856,8 +856,8 @@
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.12.5",
-    "fileVersion": "1.12.5.0",
+    "productVersion": "1.12.6",
+    "fileVersion": "1.12.6.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,

@@ -19,11 +19,21 @@ static Settings g_settings;
 static WCHAR g_settingsDirectory[560];
 static WCHAR g_settingsPath[640];
 
+static int path_separator(WCHAR c) {
+  return c == '\\' || c == '/';
+}
+
+static int absolute_profile_path(const WCHAR* path) {
+  if (path_separator(path[0])) return path_separator(path[1]) && path[2] && !path_separator(path[2]);
+  int drive = (path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z');
+  return drive && path[1] == ':' && path_separator(path[2]);
+}
+
 static void init_settings_path(void) {
   g_settingsPath[0] = 0;
   DWORD count = CALL(GetEnvironmentVariableW)(W("APPDATA"), g_settingsDirectory, 520u);
   /* A relative profile path can be resolved outside the intended directory. */
-  if (!count || count >= 520u) return;
+  if (!count || count >= 520u || !absolute_profile_path(g_settingsDirectory)) return;
   wide_append(g_settingsDirectory, W("\\mknkDesktopCats"), 560u);
   CALL(CreateDirectoryW)(g_settingsDirectory, NULLPTR);
   wide_copy(g_settingsPath, g_settingsDirectory, 640u);

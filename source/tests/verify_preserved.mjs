@@ -16,29 +16,29 @@ const existingSource=file=>{
   if(file==='tests/reference_test.c') return text.replaceAll(', REFERENCE_STRIDE)', ')');
   return text;
 };
-// Pin unchanged definitions to the v1.12.4 sources even when relocated.
-// The timer, menu and mouse changes are exercised in render_test.c.
-const main=['src/main.c','src/settings.h','src/sprites.h','src/simulation.h'].map(existingSource).join('\n');
+// Preserve unchanged v1.12.5 definitions, including those moved to render.h.
+// The paired resize, drag, work area and profile changes have dedicated tests.
+const main=['src/main.c','src/settings.h','src/sprites.h','src/simulation.h','src/render.h']
+  .map(existingSource).join('\n');
 const stableNames=(
   'mem_zero mem_copy int_abs int_min int_max int_clamp ground_offset wide_len wide_copy '+
-  'wide_append int_to_wide save_settings scale_sprite create_frame_cache create_pet_surface '+
-  'destroy_pet_surface blend_pixel draw_heart render_pet get_work_area clamp_pet_to_work_area '+
-  'refresh_work_areas is_saved_position_valid reset_pet_positions init_pet_positions '+
-  'foreground_is_fullscreen update_visibility begin_pet_state pet_active update_pet '+
-  'maybe_start_interaction update_reference_walk update_all is_autostart_enabled '+
-  'set_autostart dispatch_pet_action append_checked_item append_submenu create_actions_menu '+
-  'show_context_menu change_size handle_menu add_tray_icon retry_tray_icon remove_tray_icon '+
-  'show_menu_at_cursor ControllerProc register_window_classes init_settings_path read_setting '+
-  'load_settings write_setting write_settings store_settings read_u32 free_sprites '+
-  'decode_frame valid_sprite_layout decode_sprites init_sprites frame_pixels').split(' ');
+  'wide_append int_to_wide save_settings scale_sprite create_frame_cache blend_pixel '+
+  'refresh_work_areas is_saved_position_valid foreground_is_fullscreen update_all '+
+  'is_autostart_enabled set_autostart apply_pet_action dispatch_pet_action append_checked_item '+
+  'append_submenu create_actions_menu show_context_menu add_tray_icon retry_tray_icon '+
+  'remove_tray_icon show_menu_at_cursor mouse_position begin_drag move_drag '+
+  'register_window_classes read_setting load_settings write_setting write_settings store_settings '+
+  'read_u32 free_sprites decode_frame valid_sprite_layout decode_sprites init_sprites '+
+  'frame_pixels begin_pet_state pet_active update_pet maybe_start_interaction advance_behavior '+
+  'update_simulation pet_timer_interval refresh_timer').split(' ');
 const definitions=new Map(Array.from(main.matchAll(/^static [^\n]*? (\w+)\([^;]*?\) \{(?:[^\n]*\}|[\s\S]*?^\})/gm),
   match=>[match[1],match[0]]));
 const stableMain=stableNames.map(name=>{
   assert(definitions.has(name),'Missing preserved function: '+name);
   return definitions.get(name);
 }).join('\n');
-assert(hash(stableMain)==='8ce2c7bdf0973eb84f51f5dcc9a614f0b20cfe3981da2b2c8ca317f6905ca6ab',
-  'A preserved v1.12.4 function changed');
+assert(hash(stableMain)==='a9c8728bbc2919732a7e91a75bb3c0b5caa4439a66bd558519490a76483755ce',
+  'A preserved v1.12.5 function changed');
 const behavior=existingSource('src/pet_behavior.h');
 const stableFunctions=['pet_behavior_random','pet_behavior_init','pet_behavior_moves','pet_behavior_jump_offset'];
 const stableBehavior=stableFunctions.map(name =>
@@ -66,8 +66,8 @@ for(const [file,expected] of Object.entries(baseline.restPng))
 const reportPath=path.join(project,'build/reference-validation.json');
 const report=JSON.parse(fs.readFileSync(reportPath,'utf8'));
 report.preservedFromV190={result:'PASS',logicFilesChecked:preservedLogic.length+2,
-  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks',
-  preservedMainFunctionsFromV1124:stableNames.length,restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
+  mainCodeChange:'version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks, paired resize, drag cancellation and work area validation',
+  preservedMainFunctionsFromV1125:stableNames.length,restPngFilesByteIdentical:Object.keys(baseline.restPng).length,
   allRestRgbaAndImportParametersUnchanged:true,ordinaryWalkClockUnchanged:true,ordinaryYuriWalkMovementUnchanged:true,
   settingsKeysAndPathUnchanged:true,jumpTrajectoryUnchanged:true};
 fs.writeFileSync(reportPath,JSON.stringify(report,null,2));

@@ -42,7 +42,7 @@ def release_files():
         'art_source/': ('icon/mknkDesktopCats.ico icon/mknkDesktopCats.png rest/README.md '
                         'overlays/onyankopon_walk_fur.png walk/onyankopon_f07.png'),
         'src/': ('app_version.h gesture_animation.h main.c pet_behavior.h reference_walk.h '
-                 'run_animation.h settings.h simulation.h sprites.h version_ui.h walk_animation.h win32_min.h'),
+                 'render.h run_animation.h settings.h simulation.h sprites.h version_ui.h walk_animation.h win32_min.h'),
         'tests/': ('animation_test.c app_icon_test.c behavior_test.c gesture_test.c layout_test.c '
                    'reference_test.c render_test.c settings_test.c version_ui_test.c run_tests.sh '
                    'approved-walk-v1.8.2.json base-v1.9.2.json preserved-v1.9.0.json validation-report.json '
