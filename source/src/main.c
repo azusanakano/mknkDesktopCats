@@ -4,6 +4,7 @@
 #include "pet_behavior.h"
 #include "gesture_animation.h"
 #include "run_animation.h"
+#include "motion.h"
 
 #define W(x) ((const WCHAR*)L##x)
 #define PET_COUNT 2
@@ -26,8 +27,7 @@ typedef struct Pet {
   int id;
   HWND hwnd;
   PetSurface surface;
-  int x;
-  int y;
+  PetMotion motion;
   BYTE* frameCache;
   int rendered;
   int renderedFrame;
@@ -36,12 +36,6 @@ typedef struct Pet {
   int renderedHearts;
   int renderedX;
   int renderedY;
-  int baseY;
-  int direction;
-  PetBehavior behavior;
-  unsigned int behaviorMs;
-  int motionFresh;
-  int frame;
   int visible;
   int dragging;
   int dragMoved;
@@ -49,8 +43,6 @@ typedef struct Pet {
   int dragWindowX;
   int dragWindowY;
   int dragBaseY;
-  int loveTicks;
-  ReferenceWalk reference;
 } Pet;
 
 static HINSTANCE g_instance;
@@ -66,11 +58,9 @@ static Pet g_pets[PET_COUNT];
 static int g_fullscreenHidden;
 static unsigned long long g_lastUpdateMs;
 static unsigned int g_fullscreenCheckMs;
-static int g_interactionCooldown;
-static unsigned int g_interactionMs;
+static Meeting g_meeting;
 static UINT g_timerMs;
 static const int g_sizes[3] = {176, 224, 288};
-static const int g_speeds[3] = {1, 2, 3};
 /* Fixed sheet-wide alpha baseline, never adjusted per animation frame. */
 static const int g_groundBottom[PET_COUNT] = {349, 349};
 
@@ -92,6 +82,26 @@ static void mem_copy(void* target, const void* source, SIZE_T bytes) {
   const BYTE* s = (const BYTE*)source;
   while (bytes--) *d++ = *s++;
 }
+
+#ifndef MKNK_UNIT_TEST
+/* LLVM may lower slice copies and fills to these freestanding primitives.
+   The EXE has no C runtime, and a panic must never unwind through Win32. */
+void* memcpy(void* dest, const void* source, SIZE_T bytes) {
+  mem_copy(dest, source, bytes);
+  return dest;
+}
+
+void* memset(void* target, int value, SIZE_T bytes) {
+  BYTE* p = (BYTE*)target;
+  while (bytes--) *p++ = (BYTE)value;
+  return target;
+}
+
+__attribute__((noreturn)) void abort(void) {
+  CALL(ExitProcess)(7);
+  __builtin_unreachable();
+}
+#endif
 
 static int int_abs(int value) { return value < 0 ? -value : value; }
 static int int_min(int a, int b) { return a < b ? a : b; }
@@ -150,10 +160,10 @@ static void save_settings(void) {
   Settings snapshot = g_settings;
   snapshot.yuriVisible = g_pets[0].visible;
   snapshot.onyankoponVisible = g_pets[1].visible;
-  snapshot.yuriX = g_pets[0].x;
-  snapshot.yuriY = g_pets[0].baseY;
-  snapshot.onyankoponX = g_pets[1].x;
-  snapshot.onyankoponY = g_pets[1].baseY;
+  snapshot.yuriX = g_pets[0].motion.x;
+  snapshot.yuriY = g_pets[0].motion.baseY;
+  snapshot.onyankoponX = g_pets[1].motion.x;
+  snapshot.onyankoponY = g_pets[1].motion.baseY;
   store_settings(&snapshot);
 }
 
@@ -164,7 +174,7 @@ static int get_work_area(Pet* pet, RECT* area) {
   HMONITOR monitor;
   if (pet) {
     int size = g_sizes[g_settings.sizeIndex];
-    RECT bounds = {pet->x, pet->baseY, pet->x + size, pet->baseY + ground_offset(pet->id, size)};
+    RECT bounds = {pet->motion.x, pet->motion.baseY, pet->motion.x + size, pet->motion.baseY + ground_offset(pet->id, size)};
     monitor = CALL(MonitorFromRect)(&bounds, MONITOR_DEFAULTTONEAREST);
   } else monitor = CALL(MonitorFromWindow)(g_controller, MONITOR_DEFAULTTONEAREST);
   mem_zero(&info, sizeof(info));
@@ -184,9 +194,9 @@ static void clamp_pet_to_work_area(Pet* pet) {
   RECT area;
   int size = g_sizes[g_settings.sizeIndex];
   if (!get_work_area(pet, &area)) return;
-  pet->x = int_clamp(pet->x, area.left, int_max(area.left, area.right - size));
-  pet->baseY = int_clamp(pet->baseY, area.top, int_max(area.top, area.bottom - ground_offset(pet->id, size)));
-  if (!pet->dragging) pet->y = pet->baseY - pet_behavior_jump_offset(&pet->behavior, size);
+  pet->motion.x = int_clamp(pet->motion.x, area.left, int_max(area.left, area.right - size));
+  pet->motion.baseY = int_clamp(pet->motion.baseY, area.top, int_max(area.top, area.bottom - ground_offset(pet->id, size)));
+  if (!pet->dragging) pet->motion.y = pet->motion.baseY - pet_behavior_jump_offset(&pet->motion.behavior, size);
 }
 
 /* A command can interrupt a drag inside update_all. Do not advance the
@@ -236,10 +246,10 @@ static int reset_pet_positions(void) {
   for (int i = 0; i < PET_COUNT; i++) {
     Pet* pet = &g_pets[i];
     pet->visible = 1;
-    pet->direction = i == 0 ? 1 : -1;
-    pet->x = area.left + (i == 0 ? margin : room - margin);
-    pet->baseY = int_max(area.top, area.bottom - ground_offset(i, size));
-    pet->y = pet->baseY - pet_behavior_jump_offset(&pet->behavior, size);
+    pet->motion.direction = i == 0 ? 1 : -1;
+    pet->motion.x = area.left + (i == 0 ? margin : room - margin);
+    pet->motion.baseY = int_max(area.top, area.bottom - ground_offset(i, size));
+    pet->motion.y = pet->motion.baseY - pet_behavior_jump_offset(&pet->motion.behavior, size);
   }
   return 1;
 }
@@ -249,18 +259,18 @@ static void init_pet_positions(void) {
   RECT area;
   if (!get_work_area(&g_pets[0], &area)) return;
   if (is_saved_position_valid(g_settings.yuriX, g_settings.yuriY)) {
-    g_pets[0].x = g_settings.yuriX;
-    g_pets[0].baseY = g_settings.yuriY;
+    g_pets[0].motion.x = g_settings.yuriX;
+    g_pets[0].motion.baseY = g_settings.yuriY;
   } else {
-    g_pets[0].x = area.left + 70;
-    g_pets[0].baseY = area.bottom - ground_offset(0, size);
+    g_pets[0].motion.x = area.left + 70;
+    g_pets[0].motion.baseY = area.bottom - ground_offset(0, size);
   }
   if (is_saved_position_valid(g_settings.onyankoponX, g_settings.onyankoponY)) {
-    g_pets[1].x = g_settings.onyankoponX;
-    g_pets[1].baseY = g_settings.onyankoponY;
+    g_pets[1].motion.x = g_settings.onyankoponX;
+    g_pets[1].motion.baseY = g_settings.onyankoponY;
   } else {
-    g_pets[1].x = area.right - size - 70;
-    g_pets[1].baseY = area.bottom - ground_offset(1, size);
+    g_pets[1].motion.x = area.right - size - 70;
+    g_pets[1].motion.baseY = area.bottom - ground_offset(1, size);
   }
   for (int i = 0; i < PET_COUNT; i++) clamp_pet_to_work_area(&g_pets[i]);
   g_positionsReady = 1;
@@ -297,7 +307,7 @@ static void update_visibility(void) {
     if (targetStyle != exStyle) CALL(SetWindowLongPtrW)(pet->hwnd, GWL_EXSTYLE, targetStyle);
     if (show) {
       CALL(ShowWindow)(pet->hwnd, SW_SHOWNOACTIVATE);
-      CALL(SetWindowPos)(pet->hwnd, HWND_TOPMOST, pet->x, pet->y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      CALL(SetWindowPos)(pet->hwnd, HWND_TOPMOST, pet->motion.x, pet->motion.y, size, size, SWP_NOACTIVATE | SWP_SHOWWINDOW);
       render_pet(pet);
     } else {
       CALL(ShowWindow)(pet->hwnd, SW_HIDE);
@@ -394,8 +404,8 @@ static void apply_pet_action(int petId, int state) {
   if (petId < 0 || petId >= PET_COUNT) return;
   begin_pet_state(&g_pets[petId], state);
   /* handle_menu already charged the preceding interval to the old action. */
-  g_pets[petId].motionFresh = 0;
-  g_interactionCooldown = 600;
+  g_pets[petId].motion.motionFresh = 0;
+  g_meeting.cooldown = 600;
 }
 
 static int dispatch_pet_action(UINT id) {
@@ -432,7 +442,7 @@ static HMENU create_actions_menu(int petId, UINT base) {
   HMENU menu = CALL(CreatePopupMenu)();
   if (!menu) return menu;
   for (int state = STATE_WALK; state < STATE_COUNT; state++)
-    append_checked_item(menu, base + state, labels[state], g_pets[petId].behavior.state == state);
+    append_checked_item(menu, base + state, labels[state], g_pets[petId].motion.behavior.state == state);
   return menu;
 }
 
@@ -499,9 +509,9 @@ static int change_size(int newIndex) {
   g_settings.sizeIndex = newIndex;
   for (int i = 0; i < PET_COUNT; i++) {
     install_surface(&g_pets[i], &prepared[i]);
-    g_pets[i].x += (oldSize - newSize) / 2;
-    g_pets[i].baseY += ground_offset(i, oldSize) - ground_offset(i, newSize);
-    g_pets[i].y = g_pets[i].baseY;
+    g_pets[i].motion.x += (oldSize - newSize) / 2;
+    g_pets[i].motion.baseY += ground_offset(i, oldSize) - ground_offset(i, newSize);
+    g_pets[i].motion.y = g_pets[i].motion.baseY;
     clamp_pet_to_work_area(&g_pets[i]);
   }
   return 1;
@@ -606,9 +616,9 @@ static void begin_drag(Pet* pet, HWND hwnd, LPARAM coords) {
   CALL(SetCapture)(hwnd);
   if (CALL(GetCapture)() != hwnd) return;
   pet->dragCursor = cursor;
-  pet->dragWindowX = pet->x;
-  pet->dragWindowY = pet->y;
-  pet->dragBaseY = pet->baseY;
+  pet->dragWindowX = pet->motion.x;
+  pet->dragWindowY = pet->motion.y;
+  pet->dragBaseY = pet->motion.baseY;
   pet->dragMoved = 0;
   pet->dragging = 1;
   refresh_timer();
@@ -619,9 +629,9 @@ static void move_drag(Pet* pet, POINT cursor) {
   int dy = cursor.y - pet->dragCursor.y;
   if (!pet->dragMoved && int_abs(dx) <= 2 && int_abs(dy) <= 2) return;
   pet->dragMoved = 1;
-  pet->x = pet->dragWindowX + dx;
-  pet->y = pet->dragWindowY + dy;
-  pet->baseY = pet->dragBaseY + dy;
+  pet->motion.x = pet->dragWindowX + dx;
+  pet->motion.y = pet->dragWindowY + dy;
+  pet->motion.baseY = pet->dragBaseY + dy;
 }
 
 static void end_drag(Pet* pet, UINT message) {
@@ -630,7 +640,7 @@ static void end_drag(Pet* pet, UINT message) {
   if (!pet->dragging) return; /* A visibility change can revoke capture. */
   finish_drag(pet, message != WM_CAPTURECHANGED);
   if (message == WM_LBUTTONUP && !pet->dragMoved && !g_settings.paused) {
-    pet->loveTicks = 70;
+    pet->motion.loveTicks = 70;
     begin_pet_state(pet, STATE_PAW);
   }
   save_settings();
@@ -681,8 +691,8 @@ static LRESULT MSABI PetProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
       return 0;
     case WM_LBUTTONDBLCLK:
       update_all();
-      if (!g_settings.paused) {
-        pet->loveTicks = 90;
+      if (pet_active(pet) && !g_settings.clickThrough) {
+        pet->motion.loveTicks = 90;
         begin_pet_state(pet, STATE_JUMP);
         render_pet(pet);
         refresh_timer();
@@ -731,7 +741,7 @@ static LRESULT MSABI ControllerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
       } else if (event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK) {
         update_all();
         if (!g_pets[0].visible && !g_pets[1].visible) g_pets[0].visible = g_pets[1].visible = 1;
-        g_pets[0].loveTicks = g_pets[1].loveTicks = 80;
+        g_pets[0].motion.loveTicks = g_pets[1].motion.loveTicks = 80;
         update_visibility();
         save_settings();
       }
@@ -829,11 +839,11 @@ __attribute__((noreturn)) void MSABI WinMainCRTStartup(void) {
     Pet* pet = &g_pets[i];
     pet->id = i;
     pet->visible = i == 0 ? g_settings.yuriVisible : g_settings.onyankoponVisible;
-    pet->direction = i == 0 ? 1 : -1;
-    pet_behavior_init(&pet->behavior, (unsigned int)CALL(GetTickCount64)() + (unsigned int)i * 2654435761u,
+    pet->motion.direction = i == 0 ? 1 : -1;
+    pet_behavior_init(&pet->motion.behavior, (unsigned int)CALL(GetTickCount64)() + (unsigned int)i * 2654435761u,
                       120u + (unsigned int)i * 50u);
-    pet->frame = 0;
-    if (reviewWindows) pet->behavior.ticksRemaining = 0x7fffffffu;
+    pet->motion.frame = 0;
+    if (reviewWindows) pet->motion.behavior.ticksRemaining = 0x7fffffffu;
     // Review mode exposes the real layered windows to desktop capture tools.
     DWORD windowStyle = WS_EX_LAYERED | WS_EX_TOPMOST;
     if (!reviewWindows) windowStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;

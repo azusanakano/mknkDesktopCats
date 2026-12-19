@@ -2,7 +2,15 @@
 #include <stdio.h>
 #include "walk_animation.h"
 #include "reference_walk.h"
+#include "run_animation.h"
 int main(void) {
+  /* Clamp before the gallop's division, including calls outside the menu. */
+  const int invalid[] = {4, -1, 0};
+  for (int i = 0; i < 3; i++) {
+    ReferenceWalk clock = {0};
+    run_advance(&clock, 150, invalid[i]);
+    assert(clock.motionUnits == REFERENCE_FRAME_UNITS / 2);
+  }
   for(int speed=1;speed<=3;speed++) {
     ReferenceWalk cats[2]={{0},{0}};
     int reached[2][8]={{0}};

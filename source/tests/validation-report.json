@@ -1,6 +1,6 @@
 {
   "result": "PASS",
-  "version": "1.12.6",
+  "version": "1.12.7",
   "cats": [
     {
       "name": "yuri",
@@ -832,8 +832,8 @@
   "alphaGroundTruthAvailable": false,
   "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11567104,
-  "exeSha256": "967afdd57024745293964775919989a3c6779ef2eba0ccebd6df32e1db843ebb",
+  "exeBytes": 11568640,
+  "exeSha256": "32d990c37e9db1b65f4834ddf1e7b0f596d9466893953022b976637a56315371",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
@@ -844,9 +844,14 @@
   "windowsCpuMeasured": false,
   "preservedFromV190": {
     "result": "PASS",
-    "logicFilesChecked": 6,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks, paired resize, drag cancellation and work area validation",
-    "preservedMainFunctionsFromV1125": 55,
+    "logicFilesChecked": 5,
+    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks, paired resize, drag cancellation and work area validation, Rust simulation and rendering, double click eligibility",
+    "preservedMainFunctionsFromV1126": 62,
+    "compatibilityTracesV1126": {
+      "gait": "b7a004b6d54fe55a5117b64443f37f62fb0646243ea424fb0fbc60973a7a1ac4",
+      "behavior": "3b4446a87f9fcac278175e95d8216a157b8d27879ddb02a4136d83069620cd40",
+      "gestures": "57dde8825cce3befebe4504e68b9eda495d2e5dabd7769292f80ab09059dde55"
+    },
     "restPngFilesByteIdentical": 12,
     "allRestRgbaAndImportParametersUnchanged": true,
     "ordinaryWalkClockUnchanged": true,
@@ -856,8 +861,8 @@
   },
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.12.6",
-    "fileVersion": "1.12.6.0",
+    "productVersion": "1.12.7",
+    "fileVersion": "1.12.7.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,

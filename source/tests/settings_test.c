@@ -97,8 +97,8 @@ void* __imp_DeleteFileW = delete_file;
 int main(void) {
   init_settings_path();
   g_settings = (Settings){.paused = 1, .clickThrough = 1, .sizeIndex = 2, .speedIndex = 1};
-  g_pets[0] = (Pet){.visible = 1, .x = -120, .baseY = 57, .y = 9};
-  g_pets[1] = (Pet){.x = 330, .baseY = -45};
+  g_pets[0] = (Pet){.visible = 1, .motion = {.x = -120, .baseY = 57, .y = 9}};
+  g_pets[1] = (Pet){.motion = {.x = 330, .baseY = -45}};
   const int expected[] = {1, 0, 1, 1, 0, 2, 1, -120, 57, 330, -45};
   save_settings();
   assert(!attempted && !pending);
@@ -108,7 +108,7 @@ int main(void) {
   assert(!memcmp(current, expected, sizeof(expected)) && !pending);
   exists = 1;
   g_pets[0].visible = 0;
-  g_pets[1].baseY = 85;
+  g_pets[1].motion.baseY = 85;
   for (failAt = 1; failAt <= 11; failAt++) {
     attempted = 0;
     save_settings();

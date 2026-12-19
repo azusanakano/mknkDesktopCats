@@ -156,7 +156,7 @@ void* __imp_CopyFileW, *__imp_DeleteFileW;
 static void check_settings_lifetime(void) {
   /* A controller can be destroyed before the second window is ready. */
   wide_copy(g_settingsPath, L"test.ini", 640);
-  g_pets[0].x = -120;
+  g_pets[0].motion.x = -120;
   save_settings();
   assert(writes == 0);
   g_settings.yuriX = -120;
@@ -165,7 +165,7 @@ static void check_settings_lifetime(void) {
   workArea = (RECT){0};
   init_pet_positions();
   save_settings();
-  assert(!g_positionsReady && !writes && g_pets[0].x == -120);
+  assert(!g_positionsReady && !writes && g_pets[0].motion.x == -120);
   workArea = savedArea;
   init_pet_positions();
   save_settings();
@@ -184,37 +184,45 @@ static void check_resume_clock(void) {
   g_fullscreenHidden = 1;
   for (nowMs = 200; nowMs <= 600; nowMs += 200) update_all();
   assert(!g_fullscreenHidden);
-  assert(pet->behavior.elapsedTicks == 0);
+  assert(pet->motion.behavior.elapsedTicks == 0);
   nowMs = 640; update_all();
   g_settings.paused = 1;
   nowMs = 659; update_all();
   g_settings.paused = 0;
   nowMs = 669; update_all();
-  assert(pet->behavior.elapsedTicks == 1);
+  assert(pet->motion.behavior.elapsedTicks == 1);
   g_pets[1].visible = 1;
   begin_pet_state(&g_pets[1], STATE_SLEEP);
   pet->dragging = 1;
   nowMs += 141; update_all();
   pet->dragging = 0;
   nowMs += 9; update_all();
-  assert(pet->behavior.elapsedTicks == 1 && g_pets[1].behavior.elapsedTicks == 3);
+  assert(pet->motion.behavior.elapsedTicks == 1 && g_pets[1].motion.behavior.elapsedTicks == 3);
   nowMs += 41; update_all();
-  assert(pet->behavior.elapsedTicks == 2);
+  assert(pet->motion.behavior.elapsedTicks == 2);
   pet->visible = 0;
   nowMs += 149; update_all();
   pet->visible = 1;
   nowMs += 1; update_all();
-  assert(pet->behavior.elapsedTicks == 2);
+  assert(pet->motion.behavior.elapsedTicks == 2);
+}
+
+/* Drive the production simulator for a single active pet, without a meeting. */
+static void update_pet(Pet* pet) {
+  PetMotion other = {0};
+  Meeting clock = {0};
+  motion_simulate(&pet->motion, &other, &clock, pet_active(pet), 0,
+                  g_sizes[g_settings.sizeIndex], SIMULATION_MS);
 }
 
 static Pet* reset_interaction(void) {
   g_settings = (Settings){.sizeIndex = 1, .speedIndex = 1};
-  g_fullscreenHidden = g_interactionCooldown = g_interactionMs = 0;
+  g_fullscreenHidden = g_meeting.cooldown = g_meeting.elapsed = 0;
   g_lastUpdateMs = nowMs;
   for (int i = 0; i < PET_COUNT; i++) {
     Pet* pet = &g_pets[i];
-    *pet = (Pet){.id = i, .visible = 1, .x = 100 + i * 10, .y = 100, .baseY = 100, .direction = 1};
-    pet_behavior_init(&pet->behavior, i + 1, 120);
+    *pet = (Pet){.id = i, .visible = 1, .motion = {.x = 100 + i * 10, .y = 100, .baseY = 100, .direction = 1}};
+    pet_behavior_init(&pet->motion.behavior, i + 1, 120);
   }
   return &g_pets[0];
 }
@@ -226,30 +234,30 @@ static void check_meeting_clock(void) {
     Pet* a = reset_interaction();
     update_simulation(split);
     update_simulation(83 - split);
-    assert(a->behavior.state == STATE_ALERT && a->behaviorMs == 33 && g_pets[1].behaviorMs == 33);
+    assert(a->motion.behavior.state == STATE_ALERT && a->motion.behaviorMs == 33 && g_pets[1].motion.behaviorMs == 33);
     update_simulation(17);
-    assert(a->behavior.elapsedTicks == 1 && a->loveTicks == 63 && g_interactionCooldown == 599);
+    assert(a->motion.behavior.elapsedTicks == 1 && a->motion.loveTicks == 63 && g_meeting.cooldown == 599);
   }
 
   /* A previous drag can put the pair clock ahead of either individual.
      With this seed the walk would end in a sit at t=50 if uninterrupted. */
   Pet* a = reset_interaction();
-  a->behavior.randomState = 1;
-  a->behavior.ticksRemaining = 1;
-  g_pets[1].behaviorMs = 25;
-  g_interactionMs = 49;
+  a->motion.behavior.randomState = 1;
+  a->motion.behavior.ticksRemaining = 1;
+  g_pets[1].motion.behaviorMs = 25;
+  g_meeting.elapsed = 49;
   update_simulation(50);
-  assert(a->behavior.state == STATE_ALERT && a->behaviorMs == 49 && a->loveTicks == 64);
-  assert(g_pets[1].behaviorMs == 49 && g_pets[1].behavior.elapsedTicks == 0);
+  assert(a->motion.behavior.state == STATE_ALERT && a->motion.behaviorMs == 49 && a->motion.loveTicks == 64);
+  assert(g_pets[1].motion.behaviorMs == 49 && g_pets[1].motion.behavior.elapsedTicks == 0);
   update_simulation(1);
-  assert(a->behavior.elapsedTicks == 1 && g_pets[1].behavior.elapsedTicks == 1);
+  assert(a->motion.behavior.elapsedTicks == 1 && g_pets[1].motion.behavior.elapsedTicks == 1);
 
   /* At equal deadlines, individual state changes still precede the meeting. */
   a = reset_interaction();
-  a->behavior.randomState = 1;
-  a->behavior.ticksRemaining = 1;
+  a->motion.behavior.randomState = 1;
+  a->motion.behavior.ticksRemaining = 1;
   update_simulation(50);
-  assert(a->behavior.state == STATE_SIT && g_interactionCooldown == 0);
+  assert(a->motion.behavior.state == STATE_SIT && g_meeting.cooldown == 0);
 }
 
 static void check_menu_motion(void) {
@@ -260,10 +268,10 @@ static void check_menu_motion(void) {
     begin_pet_state(pet, STATE_SLEEP);
     nowMs += 200;
     handle_menu(ID_YURI_ACTION_BASE + actions[i]);
-    assert(pet->x == 100 && pet->reference.phaseUnits == 0);
+    assert(pet->motion.x == 100 && pet->motion.reference.phaseUnits == 0);
     nowMs += 33;
     update_all();
-    assert(pet->reference.phaseUnits == (i ? 132u : 66u) && pet->x == (i ? 106 : 101));
+    assert(pet->motion.reference.phaseUnits == (i ? 132u : 66u) && pet->motion.x == (i ? 106 : 101));
   }
 }
 
@@ -285,8 +293,8 @@ static BOOL MSABI cursor_pos(POINT* point) { *point = cursor; return TRUE; }
 static BOOL MSABI screen_position(HWND window, POINT* point) {
   assert(window == (HWND)1);
   if (failPosition) return FALSE;
-  point->x += g_pets[0].x;
-  point->y += g_pets[0].y;
+  point->x += g_pets[0].motion.x;
+  point->y += g_pets[0].motion.y;
   return TRUE;
 }
 void* __imp_GetWindowLongPtrW = pet_data;
@@ -297,7 +305,7 @@ void* __imp_ClientToScreen = screen_position;
 
 static void mouse_event(UINT msg, int x, int y) {
   cursor = (POINT){x, y};
-  DWORD client = (WORD)(x - g_pets[0].x) | ((DWORD)(WORD)(y - g_pets[0].y) << 16);
+  DWORD client = (WORD)(x - g_pets[0].motion.x) | ((DWORD)(WORD)(y - g_pets[0].motion.y) << 16);
   PetProc((HWND)1, msg, 0, client);
 }
 
@@ -305,24 +313,24 @@ static void check_drag_coordinates(void) {
   Pet* pet = reset_interaction();
   mouse_event(WM_LBUTTONDOWN, 150, 150);
   mouse_event(WM_MOUSEMOVE, 152, 148);
-  assert(pet->dragging && !pet->dragMoved && pet->x == 100 && pet->baseY == 100);
+  assert(pet->dragging && !pet->dragMoved && pet->motion.x == 100 && pet->motion.baseY == 100);
   mouse_event(WM_LBUTTONUP, 152, 148);
-  assert(pet->behavior.state == STATE_PAW && pet->x == 100 && pet->y == 100);
+  assert(pet->motion.behavior.state == STATE_PAW && pet->motion.x == 100 && pet->motion.y == 100);
 
   /* The last motion can arrive only in the release message. */
   pet = reset_interaction();
   mouse_event(WM_LBUTTONDOWN, 150, 150);
   mouse_event(WM_LBUTTONUP, -50, 153);
-  assert(!pet->dragging && pet->dragMoved && pet->behavior.state == STATE_WALK);
-  assert(pet->x == -100 && pet->baseY == 103 && !pet->loveTicks);
+  assert(!pet->dragging && pet->dragMoved && pet->motion.behavior.state == STATE_WALK);
+  assert(pet->motion.x == -100 && pet->motion.baseY == 103 && !pet->motion.loveTicks);
 
   pet = reset_interaction();
   g_settings.paused = 1;
   mouse_event(WM_LBUTTONDOWN, 150, 150);
   mouse_event(WM_MOUSEMOVE, 153, 150);
-  assert(pet->dragMoved && pet->x == 103);
+  assert(pet->dragMoved && pet->motion.x == 103);
   mouse_event(WM_LBUTTONUP, 151, 151);
-  assert(pet->x == 101 && pet->baseY == 101 && pet->behavior.state == STATE_WALK);
+  assert(pet->motion.x == 101 && pet->motion.baseY == 101 && pet->motion.behavior.state == STATE_WALK);
 
   pet = reset_interaction();
   failCapture = 1;
@@ -330,7 +338,7 @@ static void check_drag_coordinates(void) {
   failCapture = 0;
   assert(!pet->dragging && !captured);
   mouse_event(WM_LBUTTONUP, 150, 150);
-  assert(pet->behavior.state == STATE_WALK && !pet->loveTicks);
+  assert(pet->motion.behavior.state == STATE_WALK && !pet->motion.loveTicks);
 
   /* A failed conversion on button-up cancels without inventing a click. */
   mouse_event(WM_LBUTTONDOWN, 150, 150);
@@ -338,10 +346,25 @@ static void check_drag_coordinates(void) {
   failPosition = 1;
   mouse_event(WM_LBUTTONUP, 150, 150);
   failPosition = 0;
-  assert(!pet->dragging && !captured && !pet->loveTicks && pet->x == 100);
+  assert(!pet->dragging && !captured && !pet->motion.loveTicks && pet->motion.x == 100);
   g_settings.clickThrough = 1;
   mouse_event(WM_LBUTTONDOWN, 150, 150);
   assert(!pet->dragging && !captured);
+}
+
+static void check_queued_double_click(void) {
+  /* A queued message can outlive visibility, capture or a menu change. */
+  for (int mode = 0; mode < 6; mode++) {
+    Pet* pet = reset_interaction();
+    g_settings.clickThrough = mode == 0;
+    g_settings.paused = mode == 1;
+    g_fullscreenHidden = mode == 2;
+    pet->visible = mode != 3;
+    pet->dragging = mode == 4;
+    mouse_event(WM_LBUTTONDBLCLK, 150, 150);
+    assert(pet->motion.behavior.state == (mode == 5 ? STATE_JUMP : STATE_WALK));
+    assert(pet->motion.loveTicks == (mode == 5 ? 90 : 0));
+  }
 }
 
 static int releases;
@@ -363,8 +386,8 @@ static void check_drag_exit(void) {
     int before = writes;
     end_drag(pet, messages[i]);
     assert(!pet->dragging && writes == before + 11);
-    assert(pet->behavior.state == (i == 3 ? STATE_PAW : STATE_SIT));
-    assert(pet->loveTicks == (i == 3 ? 70 : 0));
+    assert(pet->motion.behavior.state == (i == 3 ? STATE_PAW : STATE_SIT));
+    assert(pet->motion.loveTicks == (i == 3 ? 70 : 0));
   }
   assert(releases == 3);
 }
@@ -386,45 +409,45 @@ static void check_display_change(void) {
   int before = writes;
   g_settings = (Settings){.sizeIndex = 1, .paused = 1};
   Pet* a = &g_pets[0], *b = &g_pets[1];
-  *a = (Pet){.visible = 1, .x = -1600, .baseY = 870, .direction = -1};
-  *b = (Pet){.id = 1, .x = 1400, .baseY = 900, .direction = 1};
+  *a = (Pet){.visible = 1, .motion = {.x = -1600, .baseY = 870, .direction = -1}};
+  *b = (Pet){.id = 1, .motion = {.x = 1400, .baseY = 900, .direction = 1}};
   begin_pet_state(a, STATE_JUMP);
-  a->behavior.elapsedTicks = JUMP_TICKS / 2;
-  a->behaviorMs = 27;
-  a->y = a->baseY - 74;
+  a->motion.behavior.elapsedTicks = JUMP_TICKS / 2;
+  a->motion.behaviorMs = 27;
+  a->motion.y = a->motion.baseY - 74;
   begin_pet_state(b, STATE_SLEEP);
-  PetBehavior jump = a->behavior, sleep = b->behavior;
+  PetBehavior jump = a->motion.behavior, sleep = b->motion.behavior;
   workArea = (RECT){0, 0, 1280, 720};
   g_positionsReady = 0;
   ControllerProc(NULL, displayChange, 0, 0);
-  assert(a->x == -1600 && b->x == 1400);
+  assert(a->motion.x == -1600 && b->motion.x == 1400);
   g_positionsReady = 1;
   ControllerProc(NULL, displayChange, 0, 0);
-  assert(a->x == 0 && a->baseY == 720 - 184 && a->y == a->baseY - 74);
-  assert(b->x == 1280 - 224 && b->baseY == 720 - 184 && b->y == b->baseY);
-  assert(!b->visible && a->direction == -1 && b->direction == 1);
+  assert(a->motion.x == 0 && a->motion.baseY == 720 - 184 && a->motion.y == a->motion.baseY - 74);
+  assert(b->motion.x == 1280 - 224 && b->motion.baseY == 720 - 184 && b->motion.y == b->motion.baseY);
+  assert(!b->visible && a->motion.direction == -1 && b->motion.direction == 1);
 
   workArea = (RECT){-1280, -100, 0, 600};
   b->dragging = 1;
   ControllerProc(NULL, settingChange, 42, 0);
-  assert(a->x == 0); /* Unrelated system setting. */
+  assert(a->motion.x == 0); /* Unrelated system setting. */
   ControllerProc(NULL, settingChange, setWorkArea, 0);
-  assert(a->x == -224 && a->baseY == 600 - 184);
-  assert(b->x == 1056 && b->dragging);
+  assert(a->motion.x == -224 && a->motion.baseY == 600 - 184);
+  assert(b->motion.x == 1056 && b->dragging);
   b->dragging = 0;
-  a->x = -600;
+  a->motion.x = -600;
   ControllerProc(NULL, displayChange, 0, 0);
-  assert(a->x == -600 && b->x == -224);
+  assert(a->motion.x == -600 && b->motion.x == -224);
   workArea = (RECT){0};
   ControllerProc(NULL, displayChange, 0, 0);
-  assert(a->x == -600 && b->x == -224 && a->baseY == 416);
-  assert(!memcmp(&a->behavior, &jump, sizeof(jump)) && a->behaviorMs == 27);
-  assert(!memcmp(&b->behavior, &sleep, sizeof(sleep)) && writes == before);
+  assert(a->motion.x == -600 && b->motion.x == -224 && a->motion.baseY == 416);
+  assert(!memcmp(&a->motion.behavior, &jump, sizeof(jump)) && a->motion.behaviorMs == 27);
+  assert(!memcmp(&b->motion.behavior, &sleep, sizeof(sleep)) && writes == before);
   g_settings.paused = 0;
   begin_pet_state(a, STATE_WALK);
-  a->motionFresh = 0;
+  a->motion.motionFresh = 0;
   update_reference_walk(a, 150);
-  assert(a->x == -600 && a->reference.slot == 0 && a->reference.phaseUnits == 0);
+  assert(a->motion.x == -600 && a->motion.reference.slot == 0 && a->motion.reference.phaseUnits == 0);
   workArea = original;
 }
 
@@ -457,15 +480,15 @@ static void check_heart_silhouette(Pet* pet) {
   int scale = size == 288 ? 2 : 1;
   int width = 17 * scale, left = size / 2 - width / 2;
   int previousWidth = 0;
-  pet->loveTicks = 1;
+  pet->motion.loveTicks = 1;
   render_pet(pet);
   for (int y = 0; y < 13 * scale; y++) {
     const BYTE* row = pet->surface.pixels + ((8 + y) * size + left) * 4;
     int spans = 0, painted = 0, previous = 0;
     for (int x = 0; x < width; x++) {
       /* The test sprite has the frame number in every green channel. */
-      int ink = row[x * 4 + 1] != pet->frame;
-      assert(ink == (row[(width - 1 - x) * 4 + 1] != pet->frame));
+      int ink = row[x * 4 + 1] != pet->motion.frame;
+      assert(ink == (row[(width - 1 - x) * 4 + 1] != pet->motion.frame));
       if (ink && !previous) spans++;
       painted += ink;
       previous = ink;
@@ -476,7 +499,7 @@ static void check_heart_silhouette(Pet* pet) {
     previousWidth = painted;
   }
   assert(previousWidth == scale);
-  pet->loveTicks = 0;
+  pet->motion.loveTicks = 0;
 }
 
 static void open_test_windows(void) {
@@ -512,7 +535,8 @@ static void check_resize_menu(void) {
     assert(liveBitmaps == 2 && liveDcs == 2 && !screenDcs);
     for (int j = 0; j < PET_COUNT; j++) {
       Pet* p = &g_pets[j];
-      assert(p->x == original[j].x && p->y == original[j].y && p->baseY == original[j].baseY);
+      assert(p->motion.x == original[j].motion.x && p->motion.y == original[j].motion.y);
+      assert(p->motion.baseY == original[j].motion.baseY);
       assert(p->surface.pixels == original[j].surface.pixels && p->frameCache == original[j].frameCache);
       assert(p->surface.size == 224 && p->rendered);
     }
@@ -525,11 +549,12 @@ static void check_resize_menu(void) {
   assert(!g_pets[0].frameCache && g_pets[1].frameCache);
   for (int j = 0; j < PET_COUNT; j++) {
     Pet* p = &g_pets[j];
-    assert(p->x == original[j].x - 32 && p->baseY + 237 == original[j].baseY + 184);
+    assert(p->motion.x == original[j].motion.x - 32);
+    assert(p->motion.baseY + 237 == original[j].motion.baseY + 184);
     assert(p->rendered && p->surface.size == 288 && p->surface.pixels[0] == 15 * j);
   }
   handle_menu(ID_SIZE_NORMAL);
-  assert(g_pets[0].frameCache && g_pets[0].x == 100 && g_pets[0].baseY == 100);
+  assert(g_pets[0].frameCache && g_pets[0].motion.x == 100 && g_pets[0].motion.baseY == 100);
   int allocated = allocations;
   handle_menu(ID_SIZE_NORMAL);
   assert(allocations == allocated);
@@ -553,12 +578,12 @@ static void check_drag_interruptions(void) {
     handle_menu(commands[i]);
     assert(!pet->dragging && !captured && releases == released + 1);
     assert(writes == before + 11);
-    int x = pet->x, y = pet->baseY;
+    int x = pet->motion.x, y = pet->motion.baseY;
     if (i == 2) assert(x == workArea.left + 70 && y == workArea.bottom - 184);
     if (i == 3) assert(x == 154 && y == 130 + 184 - 145);
     mouse_event(WM_MOUSEMOVE, 250, 260);
     mouse_event(WM_LBUTTONUP, 250, 260);
-    assert(pet->x == x && pet->baseY == y && !pet->loveTicks && writes == before + 11);
+    assert(pet->motion.x == x && pet->motion.baseY == y && !pet->motion.loveTicks && writes == before + 11);
     close_test_windows();
   }
   open_test_windows();
@@ -575,7 +600,7 @@ static void check_drag_interruptions(void) {
   mouse_event(WM_MOUSEMOVE, 3000, 3000);
   ControllerProc(NULL, WM_QUERYENDSESSION, 0, 0);
   assert(!captured && !g_pets[0].dragging);
-  assert(g_pets[0].x == workArea.right - 224 && g_pets[0].baseY == workArea.bottom - 184);
+  assert(g_pets[0].motion.x == workArea.right - 224 && g_pets[0].motion.baseY == workArea.bottom - 184);
   mouse_event(WM_LBUTTONDOWN, 1800, 960);
   captured = (HWND)2; /* Capture has already transferred to another window. */
   PetProc(g_pets[0].hwnd, WM_CLOSE, 0, 0);
@@ -590,21 +615,21 @@ static void check_recall(void) {
   g_settings.paused = 1;
   g_pets[1].visible = 0;
   begin_pet_state(pet, STATE_JUMP);
-  pet->behavior.elapsedTicks = JUMP_TICKS / 2;
-  pet->y = pet->baseY - 74;
+  pet->motion.behavior.elapsedTicks = JUMP_TICKS / 2;
+  pet->motion.y = pet->motion.baseY - 74;
   int before = writes;
   workArea = (RECT){0};
   handle_menu(ID_RESET_POSITIONS);
-  assert(pet->x == 100 && pet->baseY == 100 && pet->y == 26 && writes == before);
-  assert(!g_pets[1].visible && g_pets[1].x == 110);
+  assert(pet->motion.x == 100 && pet->motion.baseY == 100 && pet->motion.y == 26 && writes == before);
+  assert(!g_pets[1].visible && g_pets[1].motion.x == 110);
   workArea = original;
   handle_menu(ID_RESET_POSITIONS);
   assert(g_pets[1].visible && writes == before + 11);
-  assert(pet->baseY == original.bottom - 184 && pet->y == pet->baseY - 74);
-  assert(pet->behavior.elapsedTicks == JUMP_TICKS / 2);
+  assert(pet->motion.baseY == original.bottom - 184 && pet->motion.y == pet->motion.baseY - 74);
+  assert(pet->motion.behavior.elapsedTicks == JUMP_TICKS / 2);
   workArea = (RECT){-150, -120, -50, -20};
   handle_menu(ID_RESET_POSITIONS);
-  assert(pet->x == -150 && g_pets[1].x == -150 && pet->baseY == -120);
+  assert(pet->motion.x == -150 && g_pets[1].motion.x == -150 && pet->motion.baseY == -120);
   workArea = original;
 }
 
@@ -661,6 +686,7 @@ int main(void) {
   check_resume_clock();
   check_drag_exit();
   check_drag_coordinates();
+  check_queued_double_click();
   check_menu_motion();
   check_meeting_clock();
   check_display_change();
@@ -671,8 +697,8 @@ int main(void) {
   g_settings = (Settings){0};
   g_fullscreenHidden = 0;
   Pet pet = {0};
-  pet.id = cat; pet.hwnd = (HWND)1; pet.visible = 1; pet.direction = 1;
-  pet.behavior.state = STATE_SIT; pet.frame = 4;
+  pet.id = cat; pet.hwnd = (HWND)1; pet.visible = 1; pet.motion.direction = 1;
+  pet.motion.behavior.state = STATE_SIT; pet.motion.frame = 4;
   for (int frame = 0; frame < FRAME_COUNT; frame++) {
     g_frames[cat][frame] = test_sprite(frame);
   }
@@ -699,71 +725,71 @@ int main(void) {
   int before = uploads, allocated = allocations;
   for (int i = 0; i < 100; i++) render_pet(&pet);
   assert(uploads == before && moves == 0);
-  pet.x = 12; render_pet(&pet);
+  pet.motion.x = 12; render_pet(&pet);
   assert(uploads == before && moves == 1);
-  pet.loveTicks = 10; render_pet(&pet);
+  pet.motion.loveTicks = 10; render_pet(&pet);
   assert(uploads == before + 1);
-  pet.loveTicks = 9; render_pet(&pet);
+  pet.motion.loveTicks = 9; render_pet(&pet);
   assert(uploads == before + 1);
-  pet.loveTicks = 0; render_pet(&pet);
+  pet.motion.loveTicks = 0; render_pet(&pet);
   assert(uploads == before + 2);
   /* Every restored pose is cached too: switching never allocates. */
-  for (int i = 0; i < FRAME_COUNT; i++) { pet.frame = i; render_pet(&pet); }
+  for (int i = 0; i < FRAME_COUNT; i++) { pet.motion.frame = i; render_pet(&pet); }
   assert(allocations == allocated);
-  pet.direction = -1; render_pet(&pet);
+  pet.motion.direction = -1; render_pet(&pet);
   int frozen = uploads + moves;
-  g_settings.paused = 1; pet.behavior.state = STATE_WALK;
-  for (int i = 0; i < 50; i++) { pet.behaviorMs = (unsigned int)i; render_pet(&pet); }
+  g_settings.paused = 1; pet.motion.behavior.state = STATE_WALK;
+  for (int i = 0; i < 50; i++) { pet.motion.behaviorMs = (unsigned int)i; render_pet(&pet); }
   assert(uploads + moves == frozen);
   /* Actual reference integration: pause/hide/drag never consume a frame;
      renderer uses the clock's stored frame, including after speed changes. */
-  pet.reference = (ReferenceWalk){0}; pet.frame = walk_frames[0];
-  pet_behavior_init(&pet.behavior, 100u + cat, 500); pet.motionFresh = 0;
-  pet.x = 100; pet.baseY = pet.y = 100; pet.direction = 1;
+  pet.motion.reference = (ReferenceWalk){0}; pet.motion.frame = walk_frames[0];
+  pet_behavior_init(&pet.motion.behavior, 100u + cat, 500); pet.motion.motionFresh = 0;
+  pet.motion.x = 100; pet.motion.baseY = pet.motion.y = 100; pet.motion.direction = 1;
   g_settings.speedIndex = 1;
   update_reference_walk(&pet, 200);
-  assert(pet.reference.slot == 0 && pet.x == 100);
+  assert(pet.motion.reference.slot == 0 && pet.motion.x == 100);
   g_settings.paused = 0; pet.visible = 0;
   update_reference_walk(&pet, 200);
-  assert(pet.reference.slot == 0);
+  assert(pet.motion.reference.slot == 0);
   pet.visible = 1; pet.dragging = 1;
   update_reference_walk(&pet, 200);
-  assert(pet.reference.slot == 0);
+  assert(pet.motion.reference.slot == 0);
   pet.dragging = 0; g_fullscreenHidden = 1;
   update_reference_walk(&pet, 200);
-  assert(pet.reference.slot == 0);
+  assert(pet.motion.reference.slot == 0);
   g_fullscreenHidden = 0;
   for (int n = 0; n < 8; n++) {
     update_reference_walk(&pet, 150);
-    assert(pet.reference.slot == (n + 1) % 8);
-    assert(pet.frame == walk_frames[(n + 1) % 8]);
-    assert(pet.y == 100);
+    assert(pet.motion.reference.slot == (n + 1) % 8);
+    assert(pet.motion.frame == walk_frames[(n + 1) % 8]);
+    assert(pet.motion.y == 100);
     render_pet(&pet);
-    assert(pet.renderedFrame == pet.frame);
+    assert(pet.renderedFrame == pet.motion.frame);
   }
   int stride = cat == 1 ? ONYANKOPON_STRIDE : REFERENCE_STRIDE;
-  assert(pet.x == 100 + stride * g_sizes[g_settings.sizeIndex] / 256);
+  assert(pet.motion.x == 100 + stride * g_sizes[g_settings.sizeIndex] / 256);
   /* Both walking speeds hold one complete drawing until the next frame.
      Check every slot, including the last-to-first transition, in both directions. */
   for (int dir = -1; dir <= 1; dir += 2) {
     for (int si = 0; si < 3; si++) for (int speed = 0; speed < 2; speed++) {
       g_settings.sizeIndex = si;
       g_settings.speedIndex = speed;
-      pet.direction = dir; pet.x = 300;
-      pet.reference = (ReferenceWalk){0};
-      pet.frame = 0; render_pet(&pet);
-      unsigned int half = REFERENCE_FRAME_UNITS / (2u * g_speeds[speed]);
+      pet.motion.direction = dir; pet.motion.x = 300;
+      pet.motion.reference = (ReferenceWalk){0};
+      pet.motion.frame = 0; render_pet(&pet);
+      unsigned int half = REFERENCE_FRAME_UNITS / (2u * (speed + 1));
       for (int slot = 0; slot < WALK_FRAME_COUNT; slot++) {
-        int oldX = pet.x, oldUploads = uploads, oldMoves = moves;
+        int oldX = pet.motion.x, oldUploads = uploads, oldMoves = moves;
         update_reference_walk(&pet, half); render_pet(&pet);
         assert(pet.renderedFrame == slot && pet.surface.pixels[1] == slot);
-        assert((pet.x - oldX) * dir > 0 && uploads == oldUploads && moves == oldMoves + 1);
+        assert((pet.motion.x - oldX) * dir > 0 && uploads == oldUploads && moves == oldMoves + 1);
         update_reference_walk(&pet, half); render_pet(&pet);
         int next = (slot + 1) % WALK_FRAME_COUNT;
         assert(pet.renderedFrame == next && pet.surface.pixels[1] == next && uploads == oldUploads + 1);
         assert(pet.surface.pixels[0] == (BYTE)(dir > 0 ? 0 : SOURCE_W - 1));
       }
-      assert(pet.reference.slot == 0 && pet.reference.phaseUnits == 0);
+      assert(pet.motion.reference.slot == 0 && pet.motion.reference.phaseUnits == 0);
     }
   }
   /* Every explicit run and the fast Walk setting use all sixteen poses,
@@ -775,11 +801,11 @@ int main(void) {
       int state = movingStates[which];
       if (state == STATE_WALK && speed < 2) continue;
       g_settings.speedIndex = speed;
-      pet.direction = dir; pet.x = 300; pet.reference = (ReferenceWalk){0};
+      pet.motion.direction = dir; pet.motion.x = 300; pet.motion.reference = (ReferenceWalk){0};
       begin_pet_state(&pet, state); update_reference_walk(&pet, 0); render_pet(&pet);
       assert(pet.renderedFrame == firstRun && pet.surface.pixels[1] == 64 + cat * RUN_POSES);
       int last = 0, transitions = 0;
-      int period = 2400 / g_speeds[speed] / (state == STATE_RUN ? 2 : 1);
+      int period = 2400 / (speed + 1) / (state == STATE_RUN ? 2 : 1);
       for (int ms = 1; ms <= period; ms++) {
         update_reference_walk(&pet, 1);
         int expected = ms * (int)RUN_POSES / period % RUN_POSES;
@@ -791,12 +817,12 @@ int main(void) {
           last = expected;
         }
       }
-      assert(transitions == RUN_POSES && pet.reference.slot == 0 && pet.reference.phaseUnits == 0);
-      assert(pet.x == 300 + dir * (int)(RUN_STRIDE * g_sizes[g_settings.sizeIndex] / 256));
-      int afterLoop = pet.x;
+      assert(transitions == RUN_POSES && pet.motion.reference.slot == 0 && pet.motion.reference.phaseUnits == 0);
+      assert(pet.motion.x == 300 + dir * (int)(RUN_STRIDE * g_sizes[g_settings.sizeIndex] / 256));
+      int afterLoop = pet.motion.x;
       update_reference_walk(&pet, 250); render_pet(&pet);
       assert(pet.renderedFrame == firstRun + 1); /* Even a stalled timer shows the next pose. */
-      assert((pet.x - afterLoop) * dir <= (int)(RUN_STRIDE * pet.surface.size / (256 * RUN_POSES)) + 1);
+      assert((pet.motion.x - afterLoop) * dir <= (int)(RUN_STRIDE * pet.surface.size / (256 * RUN_POSES)) + 1);
       BYTE* cache = pet.frameCache;
       size_t bytes = (size_t)pet.surface.size * pet.surface.size * 4;
       int cacheIndex = pet.renderedFrame + (dir < 0 ? cacheCount : 0);
@@ -806,10 +832,10 @@ int main(void) {
       for (int mode = 0; mode < 4; mode++) {
         g_settings.paused = mode == 0; pet.visible = mode != 1;
         pet.dragging = mode == 2; g_fullscreenHidden = mode == 3;
-        ReferenceWalk clock = pet.reference;
-        int x = pet.x;
+        ReferenceWalk clock = pet.motion.reference;
+        int x = pet.motion.x;
         update_reference_walk(&pet, 100); render_pet(&pet);
-        assert(pet.x == x && memcmp(&pet.reference, &clock, sizeof(clock)) == 0);
+        assert(pet.motion.x == x && memcmp(&pet.motion.reference, &clock, sizeof(clock)) == 0);
       }
       g_settings.paused = 0; pet.visible = 1; pet.dragging = 0; g_fullscreenHidden = 0;
     }
@@ -823,42 +849,42 @@ int main(void) {
                             FRAME_ALERT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_SIT, FRAME_TYPE};
   for (unsigned int i = 0; i < sizeof(restStates) / sizeof(restStates[0]); i++) {
     begin_pet_state(&pet, restStates[i]);
-    int restX = pet.x, baseline = pet.baseY;
-    ReferenceWalk restClock = pet.reference;
-    int restFrame = pet.frame;
+    int restX = pet.motion.x, baseline = pet.motion.baseY;
+    ReferenceWalk restClock = pet.motion.reference;
+    int restFrame = pet.motion.frame;
     assert(restFrame == restFrames[i]);
     for (int tick = 0; tick < 12; tick++) {
       update_pet(&pet); update_reference_walk(&pet, 200); render_pet(&pet);
-      assert(pet.x == restX && pet.baseY == baseline && pet.frame == restFrame);
-      assert(memcmp(&pet.reference, &restClock, sizeof(restClock)) == 0);
-      if (restStates[i] != STATE_JUMP) assert(pet.y == baseline);
-      else assert(pet.y <= baseline);
+      assert(pet.motion.x == restX && pet.motion.baseY == baseline && pet.motion.frame == restFrame);
+      assert(memcmp(&pet.motion.reference, &restClock, sizeof(restClock)) == 0);
+      if (restStates[i] != STATE_JUMP) assert(pet.motion.y == baseline);
+      else assert(pet.motion.y <= baseline);
     }
     for (int mode = 0; mode < 4; mode++) {
       if (mode == 0) g_settings.paused = 1;
       if (mode == 1) pet.visible = 0;
       if (mode == 2) pet.dragging = 1;
       if (mode == 3) g_fullscreenHidden = 1;
-      PetBehavior frozenBehavior = pet.behavior;
-      int frozenY = pet.y;
+      PetBehavior frozenBehavior = pet.motion.behavior;
+      int frozenY = pet.motion.y;
       for (int tick = 0; tick < 25; tick++) {
         update_pet(&pet); update_reference_walk(&pet, 250);
-        assert(memcmp(&pet.behavior, &frozenBehavior, sizeof(frozenBehavior)) == 0);
-        assert(memcmp(&pet.reference, &restClock, sizeof(restClock)) == 0);
-        assert(pet.x == restX && pet.y == frozenY && pet.frame == restFrame);
+        assert(memcmp(&pet.motion.behavior, &frozenBehavior, sizeof(frozenBehavior)) == 0);
+        assert(memcmp(&pet.motion.reference, &restClock, sizeof(restClock)) == 0);
+        assert(pet.motion.x == restX && pet.motion.y == frozenY && pet.motion.frame == restFrame);
       }
       g_settings.paused = 0; pet.visible = 1; pet.dragging = 0; g_fullscreenHidden = 0;
     }
-    unsigned int remaining = pet.behavior.ticksRemaining;
+    unsigned int remaining = pet.motion.behavior.ticksRemaining;
     update_pet(&pet);
-    assert(pet.behavior.ticksRemaining == remaining - 1);
+    assert(pet.motion.behavior.ticksRemaining == remaining - 1);
     begin_pet_state(&pet, STATE_WALK);
     update_reference_walk(&pet, 250); /* Discard prior resting time. */
-    assert(pet.x == restX && pet.y == baseline);
-    assert(memcmp(&pet.reference, &restClock, sizeof(restClock)) == 0);
+    assert(pet.motion.x == restX && pet.motion.y == baseline);
+    assert(memcmp(&pet.motion.reference, &restClock, sizeof(restClock)) == 0);
     update_reference_walk(&pet, 150);
-    assert(pet.reference.slot == (restClock.slot + 1) % 8);
-    assert(pet.frame == pet.reference.slot && pet.x != restX);
+    assert(pet.motion.reference.slot == (restClock.slot + 1) % 8);
+    assert(pet.motion.frame == pet.motion.reference.slot && pet.motion.x != restX);
   }
   /* Gesture phases share a base sprite. Ensure the compositor receives each
      change exactly once, and that the low-memory rendering path matches. */
@@ -870,10 +896,10 @@ int main(void) {
     begin_pet_state(&pet, gestures[i]);
     render_pet(&pet);
     int changes = 0;
-    while (pet.behavior.ticksRemaining > 1u) {
+    while (pet.motion.behavior.ticksRemaining > 1u) {
       int oldPose = pet.renderedGesture, oldUploads = uploads;
       update_pet(&pet);
-      int pose = gesture_pose(pet.behavior.state, pet.behavior.elapsedTicks);
+      int pose = gesture_pose(pet.motion.behavior.state, pet.motion.behavior.elapsedTicks);
       if (pose != oldPose && !changes) memcpy(savedPixels, pet.surface.pixels, imageBytes);
       render_pet(&pet);
       assert(pet.renderedGesture == pose && uploads == oldUploads + (pose != oldPose));
@@ -892,44 +918,44 @@ int main(void) {
   free(savedPixels);
   /* Autonomous sleep completes, stretches, then eventually resumes walking. */
   begin_pet_state(&pet, STATE_SLEEP);
-  unsigned int sleeping = pet.behavior.ticksRemaining;
+  unsigned int sleeping = pet.motion.behavior.ticksRemaining;
   for (unsigned int i = 0; i < sleeping; i++) update_pet(&pet);
-  assert(pet.behavior.state == STATE_STRETCH && pet.frame == FRAME_STRETCH);
+  assert(pet.motion.behavior.state == STATE_STRETCH && pet.motion.frame == FRAME_STRETCH);
   int wokeAndWalked = 0;
   for (int i = 0; i < 10000; i++) {
     update_pet(&pet); update_reference_walk(&pet, 50);
-    if (pet.behavior.state == STATE_WALK) { wokeAndWalked = 1; break; }
+    if (pet.motion.behavior.state == STATE_WALK) { wokeAndWalked = 1; break; }
   }
   assert(wokeAndWalked);
-  pet.reference = (ReferenceWalk){0}; begin_pet_state(&pet, STATE_WALK);
+  pet.motion.reference = (ReferenceWalk){0}; begin_pet_state(&pet, STATE_WALK);
   /* Fixed per-cat baseline keeps the visible paws within the work area. */
   for (int si = 0; si < 3; si++) {
     int s = g_sizes[si]; g_settings.sizeIndex = si;
-    pet.baseY = 2000; clamp_pet_to_work_area(&pet);
-    assert(pet.baseY + ground_offset(cat, s) == 1080);
-    int originalGround = pet.baseY + ground_offset(cat, s);
+    pet.motion.baseY = 2000; clamp_pet_to_work_area(&pet);
+    assert(pet.motion.baseY + ground_offset(cat, s) == 1080);
+    int originalGround = pet.motion.baseY + ground_offset(cat, s);
     int nextSize = g_sizes[(si + 1) % 3];
-    int resizedY = pet.baseY + ground_offset(cat, s) - ground_offset(cat, nextSize);
+    int resizedY = pet.motion.baseY + ground_offset(cat, s) - ground_offset(cat, nextSize);
     assert(resizedY + ground_offset(cat, nextSize) == originalGround);
     assert(ground_offset(cat, 425) == 349);
   }
   /* Select monitor from the intended coordinates, including saved/dragged
      positions, instead of the stale HWND location before first rendering. */
-  pet.x = -1700; pet.baseY = 40;
+  pet.motion.x = -1700; pet.motion.baseY = 40;
   RECT observedArea; get_work_area(&pet, &observedArea);
   assert(lastMonitorRect.left == -1700 && lastMonitorRect.top == 40);
   assert(lastMonitorRect.right == -1700 + g_sizes[g_settings.sizeIndex]);
   /* Changing speed switches families immediately at the same gait phase. */
-  pet.reference.slot = 5; pet.reference.phaseUnits = 150; pet.frame = walk_frames[5];
-  ReferenceWalk beforeSpeed = pet.reference;
+  pet.motion.reference.slot = 5; pet.motion.reference.phaseUnits = 150; pet.motion.frame = walk_frames[5];
+  ReferenceWalk beforeSpeed = pet.motion.reference;
   g_settings.speedIndex = 2;
   render_pet(&pet); assert(pet.renderedFrame == firstRun + 11);
-  int at = pet.x; update_pet(&pet); assert(pet.x == at && pet.frame == walk_frames[5]);
+  int at = pet.motion.x; update_pet(&pet); assert(pet.motion.x == at && pet.motion.frame == walk_frames[5]);
   g_settings.speedIndex = 0; render_pet(&pet);
   assert(pet.renderedFrame == walk_frames[5]);
-  assert(memcmp(&pet.reference, &beforeSpeed, sizeof(beforeSpeed)) == 0);
+  assert(memcmp(&pet.motion.reference, &beforeSpeed, sizeof(beforeSpeed)) == 0);
   frozen = uploads + moves;
-  pet.visible = 0; pet.frame = 6; render_pet(&pet);
+  pet.visible = 0; pet.motion.frame = 6; render_pet(&pet);
   assert(uploads + moves == frozen);
   destroy_pet_surface(&pet);
   assert(!liveBitmaps && !liveDcs && !screenDcs);
@@ -942,35 +968,35 @@ int main(void) {
   memset(g_pets, 0, sizeof(g_pets));
   for (int cat = 0; cat < PET_COUNT; cat++) {
     g_pets[cat].id = cat; g_pets[cat].visible = 1;
-    g_pets[cat].x = 100 + cat * 10; g_pets[cat].baseY = g_pets[cat].y = 200;
-    pet_behavior_init(&g_pets[cat].behavior, cat + 55, 120);
+    g_pets[cat].motion.x = 100 + cat * 10; g_pets[cat].motion.baseY = g_pets[cat].motion.y = 200;
+    pet_behavior_init(&g_pets[cat].motion.behavior, cat + 55, 120);
   }
   const UINT actionMenus[] = {ID_YURI_ACTION_BASE, ID_ONY_ACTION_BASE};
   for (int cat = 0; cat < PET_COUNT; cat++) for (int state = STATE_WALK; state < STATE_COUNT; state++) {
-    PetBehavior other = g_pets[1-cat].behavior;
-    ReferenceWalk clock = g_pets[cat].reference;
+    PetBehavior other = g_pets[1-cat].motion.behavior;
+    ReferenceWalk clock = g_pets[cat].motion.reference;
     assert(dispatch_pet_action(actionMenus[cat] + state));
-    assert(g_pets[cat].behavior.state == state);
+    assert(g_pets[cat].motion.behavior.state == state);
     actionBase = actionMenus[cat]; checkedState = state;
     assert(create_actions_menu(cat, actionBase) && menuItems == STATE_COUNT);
-    assert(g_pets[cat].frame == pet_behavior_frame(&g_pets[cat].behavior, clock.slot));
-    assert(memcmp(&g_pets[cat].reference, &clock, sizeof(clock)) == 0);
-    assert(memcmp(&g_pets[1-cat].behavior, &other, sizeof(other)) == 0);
-    assert(g_interactionCooldown > 0);
+    assert(g_pets[cat].motion.frame == pet_behavior_frame(&g_pets[cat].motion.behavior, clock.slot));
+    assert(memcmp(&g_pets[cat].motion.reference, &clock, sizeof(clock)) == 0);
+    assert(memcmp(&g_pets[1-cat].motion.behavior, &other, sizeof(other)) == 0);
+    assert(g_meeting.cooldown > 0);
   }
   assert(!dispatch_pet_action(ID_PAUSE));
   assert(!dispatch_pet_action(ID_YURI_ACTION_BASE + STATE_COUNT));
   assert(!dispatch_pet_action(ID_ONY_ACTION_BASE + STATE_COUNT));
   /* Meeting restores alert poses/hearts, but a sleeping cat is undisturbed. */
   begin_pet_state(&g_pets[0], STATE_SLEEP); begin_pet_state(&g_pets[1], STATE_WALK);
-  g_interactionCooldown = 0; maybe_start_interaction();
-  assert(g_pets[0].behavior.state == STATE_SLEEP && g_pets[1].behavior.state == STATE_WALK);
+  g_meeting = (Meeting){0}; update_simulation(SIMULATION_MS);
+  assert(g_pets[0].motion.behavior.state == STATE_SLEEP && g_pets[1].motion.behavior.state == STATE_WALK);
   begin_pet_state(&g_pets[0], STATE_WALK);
-  maybe_start_interaction();
+  update_simulation(SIMULATION_MS);
   for (int cat = 0; cat < PET_COUNT; cat++) {
-    assert(g_pets[cat].behavior.state == STATE_ALERT && g_pets[cat].frame == FRAME_ALERT);
-    assert(g_pets[cat].loveTicks > 0);
-    int x = g_pets[cat].x; update_reference_walk(&g_pets[cat], 250); assert(g_pets[cat].x == x);
+    assert(g_pets[cat].motion.behavior.state == STATE_ALERT && g_pets[cat].motion.frame == FRAME_ALERT);
+    assert(g_pets[cat].motion.loveTicks > 0);
+    int x = g_pets[cat].motion.x; update_reference_walk(&g_pets[cat], 250); assert(g_pets[cat].motion.x == x);
   }
   /* Rest rendering sleeps longer; walking/running/jumping restores 33ms.
      Repeated timer checks must not reset an unchanged timer. */

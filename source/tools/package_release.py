@@ -41,16 +41,17 @@ def release_files():
         '': 'AGENTS.md README.md VERSION build.sh package.json',
         'art_source/': ('icon/mknkDesktopCats.ico icon/mknkDesktopCats.png rest/README.md '
                         'overlays/onyankopon_walk_fur.png walk/onyankopon_f07.png'),
-        'src/': ('app_version.h gesture_animation.h main.c pet_behavior.h reference_walk.h '
+        'src/': ('app_version.h gesture_animation.h main.c motion.h pet_behavior.h reference_walk.h '
                  'render.h run_animation.h settings.h simulation.h sprites.h version_ui.h walk_animation.h win32_min.h'),
-        'tests/': ('animation_test.c app_icon_test.c behavior_test.c gesture_test.c layout_test.c '
+        'src/rust/': 'lib.rs behavior.rs gait.rs motion.rs gesture.rs heart.rs sprites.rs',
+        'tests/': ('animation_test.c app_icon_test.c behavior_test.c core_compat.c gesture_test.c layout_test.c '
                    'reference_test.c render_test.c settings_test.c version_ui_test.c run_tests.sh '
                    'approved-walk-v1.8.2.json base-v1.9.2.json preserved-v1.9.0.json validation-report.json '
                    'verify_app_icon.mjs verify_assets.mjs verify_package.py verify_pe.py '
                    'verify_preserved.mjs verify_reference.mjs verify_rest.mjs verify_version.py'),
         'tools/': ('build_app_icon.mjs build_assets.mjs build_gesture_preview.mjs build_preview_video.py '
                    'build_reference_viewer.mjs build_version.py import_reference.mjs import_rest.mjs '
-                   'make_import_libs.mjs package_release.py render_gesture_preview.c run_animation.mjs '
+                   'build_core.sh make_import_libs.mjs package_release.py render_gesture_preview.rs run_animation.mjs '
                    'walk_viewer_template.html'),
     }
     for folder, names in groups.items():

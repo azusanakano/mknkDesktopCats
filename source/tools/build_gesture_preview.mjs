@@ -11,45 +11,18 @@ const sharp = require(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
 const side = 224;
 const frameBytes = side * side * 4;
 
-// MKCT v2 stores 15 base poses and 16 running poses per cat. A corrupt
-// directory must not make the preview read another frame or ignore a gap.
-export function spriteReader(blob) {
-  const count = 62;
-  let next = 28 + count * 8;
-  if (blob.length < next || blob.toString('latin1', 0, 4) !== 'MKCT' ||
-      ![2, 425, 425, 2, 15, 32].every((v, i) => blob.readUInt32LE(4 + i * 4) === v))
-    throw new Error('Invalid sprite header');
-  for (let i = 0; i < count; i++) {
-    const start = blob.readUInt32LE(28 + i * 8), length = blob.readUInt32LE(32 + i * 8);
-    if (start !== next || !length || length > blob.length - next)
-      throw new Error('Invalid sprite range');
-    next += length;
-  }
-  if (next !== blob.length) throw new Error('Trailing sprite data');
+// Decode with the same Rust module as the EXE. The tests independently
+// reconstruct every BGRA pixel from the PNG files and from the RLE runs.
+export function spriteReader(helper, blob) {
+  const bytes = 425 * 425 * 4, count = 62;
+  const pixels = execFileSync(helper, ['decode'], {
+    input: blob, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024, windowsHide: true
+  });
+  if (pixels.length !== count * bytes) throw new Error('Incomplete decoded sprite bundle');
   return frame => {
     if (!Number.isInteger(frame) || frame < 0 || frame >= count) throw new RangeError('Invalid frame');
-    return unpackFrame(blob, frame);
+    return pixels.subarray(frame * bytes, (frame + 1) * bytes);
   };
-}
-
-function unpackFrame(blob, frame) {
-  const pixels = Buffer.alloc(425 * 425 * 4);
-  let pos = blob.readUInt32LE(28 + 8 * frame);
-  const end = pos + blob.readUInt32LE(32 + 8 * frame);
-  let dest = 0;
-  while (pos < end) {
-    const tag = blob[pos++];
-    const length = (tag & 127) * 4;
-    if (!length || dest + length > pixels.length) throw new Error('Invalid sprite run');
-    if (!(tag & 128)) {
-      if (pos + length > end) throw new Error('Truncated sprite run');
-      blob.copy(pixels, dest, pos, pos + length);
-      pos += length;
-    }
-    dest += length;
-  }
-  if (pos !== end || dest !== pixels.length) throw new Error('Invalid sprite data');
-  return pixels;
 }
 
 function toRgba(bgra) {
@@ -62,19 +35,25 @@ function toRgba(bgra) {
   return rgba;
 }
 
-export async function buildGesturePreviews(project) {
+export async function withRenderer(project, run) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mknk-gesture-preview-'));
   try {
     const windows = process.platform === 'win32';
     const helper = path.join(scratch, windows ? 'preview.exe' : 'preview');
-    const source = path.resolve(project, 'tools/render_gesture_preview.c');
-    const compiler = process.env.CC || (windows ? 'cl.exe' : 'cc');
-    const flags = /^cl(\.exe)?$/i.test(path.basename(compiler))
-      ? ['/nologo', '/utf-8', '/O2', '/std:c11', source, '/Fe' + helper]
-      : ['-std=c11', '-O2', source, '-o', helper];
-    execFileSync(compiler, flags, {cwd: scratch, windowsHide: true});
+    const source = path.resolve(project, 'tools/render_gesture_preview.rs');
+    const flags = windows ? ['--target', 'x86_64-pc-windows-gnu', '-C', 'link-self-contained=yes'] : [];
+    execFileSync(process.env.RUSTC || 'rustc', ['--edition=2024', ...flags, '-O', source, '-o', helper],
+      {cwd: scratch, windowsHide: true});
+    return await run(helper);
+  } finally {
+    fs.rmSync(scratch, {recursive: true, force: true});
+  }
+}
+
+export async function buildGesturePreviews(project) {
+  return withRenderer(project, async helper => {
     const blob = fs.readFileSync(path.join(project, 'build/assets/sprites.rle'));
-    const readFrame = spriteReader(blob);
+    const readFrame = spriteReader(helper, blob);
     const frameCount = blob.readUInt32LE(20);
     const cats = [];
     for (const cat of [0, 1]) {
@@ -112,7 +91,5 @@ export async function buildGesturePreviews(project) {
       cats.push({side, columns, actions, image: 'data:image/webp;base64,' + webp.toString('base64')});
     }
     return cats;
-  } finally {
-    fs.rmSync(scratch, {recursive: true, force: true});
-  }
+  });
 }

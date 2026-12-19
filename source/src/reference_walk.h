@@ -18,29 +18,8 @@ typedef struct ReferenceWalk {
 /* Never omit an image. A late Windows timer slows playback instead of
    jumping to a later pose. The caller freezes this clock when not visible,
    paused or dragged. No memory allocation or rendering occurs here. */
-static int reference_advance(ReferenceWalk* clock, unsigned int elapsedMs, int speed) {
-  if (speed < 1) speed = 1;
-  if (speed > 3) speed = 3;
-  if (elapsedMs > 250u) elapsedMs = 250u;
-  unsigned int units = clock->phaseUnits + elapsedMs * (unsigned int)speed;
-  /* A long stall must not omit poses or teleport across several steps. */
-  if (units >= REFERENCE_FRAME_UNITS * 2u) units = REFERENCE_FRAME_UNITS;
-  clock->motionUnits = units - clock->phaseUnits;
-  if (units < REFERENCE_FRAME_UNITS) { clock->phaseUnits = units; return 0; }
-  clock->phaseUnits = units % REFERENCE_FRAME_UNITS;
-  clock->slot = (clock->slot + 1) % REFERENCE_FRAME_COUNT;
-  return 1;
-}
-
-/* Move the whole window between pose changes using the same accepted clock.
-   At most one call follows each reference_advance. No body deformation. */
-static int reference_step_pixels(ReferenceWalk* clock, unsigned int size, unsigned int stride) {
-  const unsigned int denominator = REFERENCE_FRAME_UNITS * REFERENCE_FRAME_COUNT * 256u;
-  clock->distanceRemainder += stride * size * clock->motionUnits;
-  clock->motionUnits = 0;
-  int pixels = (int)(clock->distanceRemainder / denominator);
-  clock->distanceRemainder %= denominator;
-  return pixels;
-}
+_Static_assert(sizeof(ReferenceWalk) == 16, "gait ABI");
+int reference_advance(ReferenceWalk* clock, unsigned int elapsedMs, int speed);
+int reference_step_pixels(ReferenceWalk* clock, unsigned int size, unsigned int stride);
 
 #endif

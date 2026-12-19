@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {throws} from 'node:assert/strict';
-import {spriteReader} from '../tools/build_gesture_preview.mjs';
+import {spriteReader, withRenderer} from '../tools/build_gesture_preview.mjs';
 const require=createRequire(import.meta.url);
 const sharp=process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES
   ?require(path.join(process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES,'sharp')):require('sharp');
@@ -32,21 +33,24 @@ for (const sheet of runSheets) {
 const restNames=['sit','sleep','stretch','paw','jump','alert'];
 assert(blob.subarray(0,4).toString()==='MKCT','bad magic');
 assert([2,n,n,2,framesPerCat,2*runPoses].every((v,i)=>blob.readUInt32LE(4+i*4)===v),'bad asset header');
-const readPreview = spriteReader(blob);
-throws(() => readPreview(count), RangeError);
-throws(() => spriteReader(blob.subarray(0, 27)), /header/);
-throws(() => spriteReader(blob.subarray(0, -1)), /range/);
-{
+const project = fileURLToPath(new URL('../', import.meta.url));
+const readPreview = await withRenderer(project, helper => {
+  const read = data => spriteReader(helper, data);
+  const valid = read(blob);
+  throws(() => valid(count), RangeError);
+  throws(() => read(blob.subarray(0, 27)), /header/);
+  throws(() => read(blob.subarray(0, -1)), /range/);
   // Insert one zero-length run in a valid sit pose. Keep all later ranges valid.
   const end = blob.readUInt32LE(28 + 9 * 8);
   const bad = Buffer.concat([blob.subarray(0, end), Buffer.from([0]), blob.subarray(end)]);
   bad.writeUInt32LE(blob.readUInt32LE(32 + 8 * 8) + 1, 32 + 8 * 8);
   for (let i = 9; i < count; i++)
     bad.writeUInt32LE(blob.readUInt32LE(28 + i * 8) + 1, 28 + i * 8);
-  throws(() => spriteReader(bad)(8), /Invalid sprite run/);
+  throws(() => read(bad), /Invalid sprite run/);
   bad.writeUInt32LE(blob.readUInt32LE(28), 36);
-  throws(() => spriteReader(bad), /range/);
-}
+  throws(() => read(bad), /range/);
+  return valid;
+});
 // All twelve historical resting poses retain their exact encoded bytes.
 const preserved=crypto.createHash('sha256');
 for (const [start,end] of [[8,14],[23,29]])
@@ -95,7 +99,7 @@ for(let index=0;index<count;index++){
   while(at<end){const tag=blob[at++],run=tag&127;assert(run&&pixel+run<=n*n,'bad run');
     if(!(tag&128)){assert(at+run*4<=end,'truncated run');blob.copy(raw,pixel*4,at,at+run*4);at+=run*4;}pixel+=run;}
   assert(pixel===n*n&&at===end,'incomplete frame');
-  assert(raw.equals(readPreview(index)), 'preview / independently decoded frame mismatch');
+  assert(raw.equals(readPreview(index)), 'Rust / independently decoded frame mismatch');
   if(index>=firstRun) {
     const runCat=Math.floor((index-firstRun)/runPoses);
     gallops[runCat].push(runBounds(raw));
