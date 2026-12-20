@@ -1,0 +1,622 @@
+//! Deterministic Win64 test doubles. No profile, registry, or shell access.
+#![allow(non_snake_case)]
+use super::png::{Lock, Picker, Startup, Stream};
+use super::*;
+use std::{cell::RefCell, collections::BTreeMap};
+type Ini = BTreeMap<String, Vec<u8>>;
+#[derive(Default)]
+pub(super) struct Sim {
+    pub(super) time: u64,
+    pub(super) work: Rect,
+    pub(super) cursor: Point,
+    pub(super) captured: Handle,
+    pub(super) releases: usize,
+    pub(super) uploads: usize,
+    pub(super) moves: usize,
+    pub(super) positions: usize,
+    pub(super) timers: Vec<u32>,
+    pub(super) allocations: BTreeMap<usize, Box<[u8]>>,
+    pub(super) screens: usize,
+    pub(super) dcs: usize,
+    pub(super) bitmaps: usize,
+    pub(super) last_alloc: usize,
+    pub(super) failure: Option<(&'static str, usize)>,
+    pub(super) appdata: String,
+    pub(super) dirs: usize,
+    pub(super) settings: Ini,
+    pub(super) stage: Option<Ini>,
+    pub(super) move_errors: Vec<u32>,
+    last_error: u32,
+    pub(super) writes: usize,
+    pub(super) notified: Vec<(u32, usize, String)>,
+    pub(super) titles: [String; 2],
+    pub(super) items: Vec<(usize, u32, String)>,
+    pub(super) dialogs: Vec<usize>,
+    pub(super) messages: Vec<(usize, String, String, usize)>,
+    pub(super) image_count: i32,
+    pub(super) change_during_gallery: Option<usize>,
+    pub(super) changed_frame: Option<usize>,
+    pub(super) data: isize,
+    pub(super) selection: usize,
+    pub(super) second: bool,
+    pub(super) enabled: [bool; 12],
+    pub(super) dialog_result: isize,
+}
+impl Sim {
+    fn fail(&mut self, kind: &str) -> bool {
+        let Some((name, n)) = self.failure else {
+            return false;
+        };
+        if name != kind {
+            return false;
+        }
+        self.failure = (n > 1).then_some((name, n - 1));
+        n == 1
+    }
+    fn allocate(&mut self, len: usize) -> *mut u8 {
+        let mut bytes = vec![0u8; len].into_boxed_slice();
+        let ptr = bytes.as_mut_ptr();
+        self.allocations.insert(ptr as usize, bytes);
+        ptr
+    }
+}
+thread_local! {static SIM:RefCell<Sim>=RefCell::new(Sim::default());}
+pub(super) fn sim<T>(f: impl FnOnce(&mut Sim) -> T) -> T {
+    SIM.with_borrow_mut(f)
+}
+pub(super) fn fail(kind: &'static str, index: usize) {
+    sim(|s| s.failure = Some((kind, index)))
+}
+pub(super) fn string(ptr: W) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    // The API double receives a live NUL-terminated string for the duration of the call.
+    unsafe {
+        let mut n = 0;
+        while *ptr.add(n) != 0 {
+            n += 1
+        }
+        String::from_utf16(std::slice::from_raw_parts(ptr, n)).unwrap()
+    }
+}
+fn fill(ptr: *mut u16, cap: usize, text: &str) -> u32 {
+    let buf: Vec<_> = text.encode_utf16().chain([0]).collect();
+    if buf.len() > cap {
+        return buf.len() as u32;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(buf.as_ptr(), ptr, buf.len()) };
+    (buf.len() - 1) as u32
+}
+const TMP: &str = r"C:\Test\mknkDesktopCats\cat.tmp";
+pub(in crate::desktop) fn pick(_: usize, file: &mut Wide<1024>) -> Option<i32> {
+    *file = Wide::from(wide!("cat.png"));
+    Some(i32::from(sim(|s| s.image_count) != 0))
+}
+pub(in crate::desktop) fn image(
+    heap: Handle,
+    _: W,
+    _: W,
+    _: W,
+) -> Option<Result<(i32, Block), i32>> {
+    let n = sim(|s| s.image_count);
+    if n <= 0 {
+        return Some(Err(n));
+    }
+    let block = Block::new(heap, n as usize * FRAME_BYTES).unwrap();
+    for i in 0..n as usize {
+        unsafe { std::ptr::write_bytes(block.ptr.add(i * FRAME_BYTES), 100 + i as u8, FRAME_BYTES) }
+    }
+    if let Some(frame) = sim(|s| s.changed_frame) {
+        // Change just one color channel of the last pixel of this pose.
+        assert!(frame < n as usize);
+        unsafe {
+            *block.ptr.add((frame + 1) * FRAME_BYTES - 4) -= 1;
+        }
+    }
+    Some(Ok((n, block)))
+}
+pub(in crate::desktop) unsafe fn BCryptHash(
+    algorithm: Handle,
+    secret: *const u8,
+    secret_len: u32,
+    data: *const u8,
+    len: u32,
+    out: *mut u8,
+    out_len: u32,
+) -> i32 {
+    assert_eq!(algorithm, 0x41);
+    assert!(secret.is_null() && secret_len == 0);
+    assert_eq!(out_len, 32);
+    if sim(|s| s.fail("hash")) {
+        return -1;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) };
+    let digest = Sha256::digest(bytes);
+    unsafe { std::ptr::copy_nonoverlapping(digest.as_ptr(), out, 32) };
+    0
+}
+pub(in crate::desktop) unsafe fn GetTickCount64() -> u64 {
+    sim(|s| s.time)
+}
+pub(in crate::desktop) unsafe fn Sleep(_: u32) {}
+pub(in crate::desktop) unsafe fn GetLastError() -> u32 {
+    sim(|s| s.last_error)
+}
+pub(in crate::desktop) unsafe fn HeapAlloc(_: Handle, _: u32, len: usize) -> *mut u8 {
+    sim(|s| {
+        s.last_alloc = len;
+        if s.fail("heap") {
+            null_mut()
+        } else {
+            s.allocate(len)
+        }
+    })
+}
+pub(in crate::desktop) unsafe fn HeapFree(_: Handle, _: u32, p: *mut u8) -> i32 {
+    sim(|s| assert!(s.allocations.remove(&(p as usize)).is_some()));
+    1
+}
+pub(in crate::desktop) unsafe fn GetEnvironmentVariableW(key: W, out: *mut u16, cap: u32) -> u32 {
+    assert_eq!(string(key), "APPDATA");
+    sim(|s| fill(out, cap as usize, &s.appdata))
+}
+pub(in crate::desktop) unsafe fn CreateDirectoryW(path: W, security: usize) -> i32 {
+    assert_eq!(string(path), string(DIRECTORY.get().as_ptr()));
+    assert_eq!(security, 0);
+    sim(|s| s.dirs += 1);
+    1
+}
+pub(in crate::desktop) unsafe fn GetPrivateProfileIntW(_: W, key: W, fallback: i32, _: W) -> u32 {
+    sim(|s| {
+        s.settings.get(&string(key)).map_or(fallback, |v| {
+            std::str::from_utf8(v).unwrap().parse().unwrap()
+        })
+    }) as u32
+}
+pub(in crate::desktop) unsafe fn GetPrivateProfileStringW(
+    _: W,
+    _: W,
+    fallback: W,
+    out: *mut u16,
+    len: u32,
+    _: W,
+) -> u32 {
+    fill(out, len as usize, &string(fallback))
+}
+pub(in crate::desktop) unsafe fn GetPrivateProfileStructW(
+    _: W,
+    key: W,
+    out: *mut u8,
+    len: u32,
+    _: W,
+) -> i32 {
+    sim(|s| {
+        let Some(src) = s.settings.get(&string(key)) else {
+            return 0;
+        };
+        assert_eq!(src.len(), len as usize);
+        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), out, src.len()) };
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn WritePrivateProfileStructW(
+    _: W,
+    key: W,
+    val: *const u8,
+    len: u32,
+    file: W,
+) -> i32 {
+    assert_eq!(string(file), TMP);
+    sim(|s| {
+        if s.fail("record") {
+            return 0;
+        }
+        let data = unsafe { std::slice::from_raw_parts(val, len as usize) };
+        s.stage.as_mut().unwrap().insert(string(key), data.to_vec());
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn WritePrivateProfileStringW(
+    _: W,
+    key: W,
+    value: W,
+    file: W,
+) -> i32 {
+    assert_eq!(string(file), TMP);
+    sim(|s| {
+        s.writes += 1;
+        if s.fail("key") {
+            return 0;
+        }
+        s.stage
+            .as_mut()
+            .unwrap()
+            .insert(string(key), string(value).into_bytes());
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn GetFileAttributesW(path: W) -> u32 {
+    assert_eq!(string(path), string(PROFILE.get().as_ptr()));
+    sim(|s| {
+        if s.settings.is_empty() {
+            s.last_error = 2;
+            u32::MAX
+        } else {
+            0
+        }
+    })
+}
+pub(in crate::desktop) unsafe fn GetTempFileNameW(dir: W, _: W, id: u32, out: *mut u16) -> u32 {
+    assert_eq!(string(dir), string(DIRECTORY.get().as_ptr()));
+    assert_eq!(id, 0);
+    sim(|s| {
+        assert!(s.stage.is_none());
+        if s.fail("temp") {
+            return 0;
+        }
+        s.stage = Some(Ini::new());
+        fill(out, 260, TMP);
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn CopyFileW(src: W, dst: W, exclusive: i32) -> i32 {
+    assert_eq!(string(src), string(PROFILE.get().as_ptr()));
+    assert_eq!(string(dst), TMP);
+    assert_eq!(exclusive, 0);
+    sim(|s| {
+        if s.fail("copy") {
+            return 0;
+        }
+        s.stage = Some(s.settings.clone());
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn MoveFileExW(src: W, dst: W, flags: u32) -> i32 {
+    assert_eq!(string(src), TMP);
+    assert_eq!(string(dst), string(PROFILE.get().as_ptr()));
+    assert_eq!(flags & 1, 1);
+    sim(|s| {
+        if let Some(error) = s.move_errors.pop() {
+            s.last_error = error;
+            return 0;
+        }
+        if s.fail("move") {
+            s.last_error = 2;
+            return 0;
+        }
+        s.settings = s.stage.take().unwrap();
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn DeleteFileW(file: W) -> i32 {
+    if string(file) == TMP {
+        sim(|s| assert!(s.stage.take().is_some()))
+    }
+    1
+}
+pub(in crate::desktop) unsafe fn DefWindowProcW(_: Handle, _: u32, _: usize, _: isize) -> isize {
+    0
+}
+pub(in crate::desktop) unsafe fn ShowWindow(_: Handle, _: i32) -> i32 {
+    1
+}
+pub(in crate::desktop) unsafe fn SetTimer(_: Handle, id: usize, ms: u32, _: usize) -> usize {
+    sim(|s| s.timers.push(ms));
+    id
+}
+pub(in crate::desktop) unsafe fn KillTimer(_: Handle, _: usize) -> i32 {
+    1
+}
+pub(in crate::desktop) unsafe fn UpdateLayeredWindow(
+    _: Handle,
+    target: Handle,
+    dst: *const Point,
+    sz: *const Point,
+    dc: Handle,
+    src: *const Point,
+    _: u32,
+    blend: *const [u8; 4],
+    flags: u32,
+) -> i32 {
+    assert!(!dst.is_null());
+    sim(|s| {
+        if dc == 0 {
+            assert!(target == 0 && sz.is_null() && src.is_null() && blend.is_null() && flags == 0);
+            s.moves += 1
+        } else {
+            assert!(!sz.is_null() && !src.is_null() && !blend.is_null() && flags == 2);
+            s.uploads += 1
+        }
+    });
+    1
+}
+pub(in crate::desktop) unsafe fn GetDC(_: Handle) -> Handle {
+    sim(|s| {
+        if s.fail("screen") {
+            0
+        } else {
+            s.screens += 1;
+            1
+        }
+    })
+}
+pub(in crate::desktop) unsafe fn ReleaseDC(_: Handle, dc: Handle) -> i32 {
+    assert_eq!(dc, 1);
+    sim(|s| s.screens -= 1);
+    1
+}
+pub(in crate::desktop) unsafe fn SetWindowPos(
+    _: Handle,
+    _: Handle,
+    _: i32,
+    _: i32,
+    _: i32,
+    _: i32,
+    _: u32,
+) -> i32 {
+    sim(|s| s.positions += 1);
+    1
+}
+pub(in crate::desktop) unsafe fn GetSystemMetrics(_: i32) -> i32 {
+    0
+}
+pub(in crate::desktop) unsafe fn GetCursorPos(p: *mut Point) -> i32 {
+    unsafe { *p = sim(|s| s.cursor) };
+    1
+}
+pub(in crate::desktop) unsafe fn ClientToScreen(_: Handle, p: *mut Point) -> i32 {
+    if sim(|s| s.fail("position")) {
+        return 0;
+    }
+    let m = PETS[0].get().motion;
+    unsafe {
+        (*p).x += m.x;
+        (*p).y += m.y
+    }
+    1
+}
+pub(in crate::desktop) unsafe fn SetCapture(w: Handle) -> Handle {
+    sim(|s| {
+        if s.fail("capture") {
+            0
+        } else {
+            std::mem::replace(&mut s.captured, w)
+        }
+    })
+}
+pub(in crate::desktop) unsafe fn GetCapture() -> Handle {
+    sim(|s| s.captured)
+}
+pub(in crate::desktop) unsafe fn ReleaseCapture() -> i32 {
+    let w = sim(|s| {
+        s.releases += 1;
+        std::mem::take(&mut s.captured)
+    });
+    if w != 0 {
+        pet_proc(w, LOST_CAPTURE, 0, 0);
+    }
+    1
+}
+pub(in crate::desktop) unsafe fn LoadIconW(_: Handle, icon: W) -> Handle {
+    assert_eq!(icon, ICON);
+    91
+}
+pub(in crate::desktop) unsafe fn CreatePopupMenu() -> Handle {
+    sim(|s| s.items.clear());
+    1
+}
+pub(in crate::desktop) unsafe fn AppendMenuW(_: Handle, flags: u32, id: usize, label: W) -> i32 {
+    sim(|s| s.items.push((id, flags, string(label))));
+    1
+}
+pub(in crate::desktop) unsafe fn DestroyMenu(_: Handle) -> i32 {
+    1
+}
+pub(in crate::desktop) unsafe fn MonitorFromWindow(_: Handle, _: u32) -> Handle {
+    1
+}
+pub(in crate::desktop) unsafe fn MonitorFromRect(_: *const Rect, _: u32) -> Handle {
+    1
+}
+pub(in crate::desktop) unsafe fn GetMonitorInfoW(_: Handle, p: *mut Monitor) -> i32 {
+    unsafe {
+        (*p).work = sim(|s| s.work);
+        (*p).screen = (*p).work
+    }
+    1
+}
+pub(in crate::desktop) unsafe fn GetForegroundWindow() -> Handle {
+    0
+}
+pub(in crate::desktop) unsafe fn MessageBoxIndirectW(p: *const MessageBox) -> i32 {
+    let p = unsafe { &*p };
+    sim(|s| {
+        s.messages
+            .push((p.owner, string(p.text), string(p.caption), p.icon as usize))
+    });
+    7
+}
+pub(in crate::desktop) unsafe fn GetWindowLongPtrW(w: Handle, index: i32) -> isize {
+    if index != USER_DATA {
+        0
+    } else if w == 99 {
+        sim(|s| s.data)
+    } else {
+        PETS[0].ptr() as isize
+    }
+}
+pub(in crate::desktop) unsafe fn SetWindowLongPtrW(w: Handle, index: i32, value: isize) -> isize {
+    if w == 99 && index == USER_DATA {
+        sim(|s| s.data = value)
+    }
+    0
+}
+pub(in crate::desktop) unsafe fn DialogBoxParamW(
+    _: Handle,
+    id: W,
+    _: Handle,
+    callback: Proc,
+    arg: isize,
+) -> isize {
+    sim(|s| s.dialogs.push(id as usize));
+    if id as usize == 101 {
+        return 0;
+    }
+    sim(|s| {
+        s.enabled.fill(false);
+        s.dialog_result = 0
+    });
+    callback(99, INIT, 0, arg);
+    for _ in 0..12 {
+        callback(99, 0x113, 2, 0);
+    }
+    if MODAL.get() {
+        controller_proc(1, COMMAND, 1003, 0);
+    }
+    let choice = sim(|s| {
+        s.changed_frame = s.change_during_gallery;
+        s.selection
+    });
+    callback(99, COMMAND, choice, 0);
+    if sim(|s| s.dialog_result) == 0 {
+        callback(99, CLOSE, 0, 0);
+    }
+    sim(|s| s.dialog_result)
+}
+pub(in crate::desktop) unsafe fn EndDialog(_: Handle, result: isize) -> i32 {
+    sim(|s| s.dialog_result = result);
+    1
+}
+pub(in crate::desktop) unsafe fn SetDlgItemTextW(_: Handle, _: i32, _: W) -> i32 {
+    1
+}
+pub(in crate::desktop) unsafe fn SetWindowTextW(hwnd: Handle, title: W) -> i32 {
+    sim(|s| s.titles[hwnd - 1] = string(title));
+    1
+}
+pub(in crate::desktop) unsafe fn CreateCompatibleDC(_: Handle) -> Handle {
+    sim(|s| {
+        if s.fail("dc") {
+            0
+        } else {
+            s.dcs += 1;
+            2
+        }
+    })
+}
+pub(in crate::desktop) unsafe fn DeleteDC(dc: Handle) -> i32 {
+    assert_eq!(dc, 2);
+    sim(|s| s.dcs -= 1);
+    1
+}
+pub(in crate::desktop) unsafe fn CreateDIBSection(
+    _: Handle,
+    info: *const BitmapInfo,
+    _: u32,
+    out: *mut *mut u8,
+    _: Handle,
+    _: u32,
+) -> Handle {
+    sim(|s| {
+        if s.fail("bitmap") {
+            return 0;
+        }
+        let side = unsafe { *info.cast::<u32>().add(1) } as usize;
+        let p = s.allocate(side * side * 4);
+        s.bitmaps += 1;
+        unsafe { *out = p };
+        p as usize
+    })
+}
+pub(in crate::desktop) unsafe fn SelectObject(dc: Handle, obj: Handle) -> Handle {
+    assert_eq!(dc, 2);
+    assert_ne!(obj, 0);
+    usize::from(!sim(|s| s.fail("select")))
+}
+pub(in crate::desktop) unsafe fn DeleteObject(p: Handle) -> i32 {
+    sim(|s| {
+        assert!(s.allocations.remove(&p).is_some());
+        s.bitmaps -= 1
+    });
+    1
+}
+pub(in crate::desktop) unsafe fn Shell_NotifyIconW(op: u32, p: *mut Tray) -> i32 {
+    let t = unsafe { &*p };
+    sim(|s| {
+        s.notified.push((op, t.icon, string(t.tip.as_ptr())));
+        i32::from(!s.fail("notify"))
+    })
+}
+pub(in crate::desktop) unsafe fn GetDlgItem(_: Handle, id: i32) -> Handle {
+    id as usize
+}
+pub(in crate::desktop) unsafe fn CheckRadioButton(_: Handle, _: i32, _: i32, checked: i32) -> i32 {
+    sim(|s| s.second = checked == 201);
+    1
+}
+pub(in crate::desktop) unsafe fn IsDlgButtonChecked(_: Handle, _: i32) -> u32 {
+    u32::from(sim(|s| s.second))
+}
+pub(in crate::desktop) unsafe fn EnableWindow(id: Handle, on: i32) -> i32 {
+    sim(|s| s.enabled[id - 300] = on != 0);
+    1
+}
+pub(in crate::desktop) unsafe fn InvalidateRect(_: Handle, _: *const Rect, _: i32) -> i32 {
+    1
+}
+
+// Unexpected calls fail the test instead of reaching the real desktop.
+macro_rules! unused_api {
+    ($($name:ident($($param:ty),*) $(->$ret:ty)?;)*) => {$(
+        pub(in crate::desktop) unsafe fn $name($(_: $param),*) $(->$ret)?{
+            panic!("unexpected Win32 call: {}",stringify!($name))
+        }
+    )*}
+}
+unused_api! {
+    CloseHandle(Handle)->i32;
+    GetModuleFileNameW(Handle,*mut u16,u32)->u32;
+    DestroyWindow(Handle)->i32;
+    PostQuitMessage(i32);
+    TrackPopupMenu(Handle,u32,i32,i32,i32,Handle,*const Rect)->i32;
+    GetWindowRect(Handle,*mut Rect)->i32;
+    GetShellWindow()->Handle;
+    GetDesktopWindow()->Handle;
+    IsWindowVisible(Handle)->i32;
+    SetForegroundWindow(Handle)->i32;
+    PostMessageW(Handle,u32,usize,isize)->i32;
+    GetDlgItemTextW(Handle,i32,*mut u16,i32)->u32;
+    SendDlgItemMessageW(Handle,i32,u32,usize,isize)->isize;
+    RegCreateKeyExW(Handle,W,u32,*mut u16,u32,u32,usize,*mut Handle,*mut u32)->i32;
+    RegOpenKeyExW(Handle,W,u32,u32,*mut Handle)->i32;
+    RegQueryValueExW(Handle,W,*mut u32,*mut u32,*mut u8,*mut u32)->i32;
+    RegCloseKey(Handle)->i32;
+    RegDeleteValueW(Handle,W)->i32;
+    RegSetValueExW(Handle,W,u32,u32,*const u8,u32)->i32;
+    GetOpenFileNameW(*mut Picker)->i32;
+    CommDlgExtendedError()->u32;
+    CreateFileW(W,u32,u32,usize,u32,u32,usize)->Handle;
+    GetFileSizeEx(Handle,*mut i64)->i32;
+    ReadFile(Handle,*mut u8,u32,*mut u32,usize)->i32;
+    WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;
+    SHCreateMemStream(*const u8,u32)->*mut Stream;
+    GdiplusStartup(*mut usize,*const Startup,usize)->i32;
+    GdiplusShutdown(usize);
+    GdipCreateBitmapFromStream(*mut Stream,*mut Handle)->i32;
+    GdipGetImageWidth(Handle,*mut u32)->i32;
+    GdipGetImageHeight(Handle,*mut u32)->i32;
+    GdipBitmapLockBits(Handle,usize,u32,i32,*mut Lock)->i32;
+    GdipBitmapUnlockBits(Handle,*mut Lock)->i32;
+    GdipDisposeImage(Handle)->i32;
+    DrawTextW(Handle,W,i32,*mut Rect,u32)->i32;
+    DrawFocusRect(Handle,*const Rect)->i32;
+    SetTextColor(Handle,u32)->u32;
+    SetBkMode(Handle,i32)->i32;
+    SetStretchBltMode(Handle,i32)->i32;
+    SetBrushOrgEx(Handle,i32,i32,*mut Point)->i32;
+    CreateSolidBrush(u32)->Handle;
+    CreateRoundRectRgn(i32,i32,i32,i32,i32,i32)->Handle;
+    FillRgn(Handle,Handle,Handle)->i32;
+    StretchDIBits(Handle,i32,i32,i32,i32,i32,i32,i32,i32,*const u8,*const BitmapInfo,u32,u32)->i32;
+}

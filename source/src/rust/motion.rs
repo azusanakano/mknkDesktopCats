@@ -4,44 +4,40 @@ use crate::gait::{Gait, reference_advance, reference_step_pixels, run_advance, u
 
 const RUN_STRIDE: u32 = 144;
 
-#[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Motion {
-    x: i32,
-    y: i32,
-    base_y: i32,
-    direction: i32,
-    behavior: Behavior,
-    behavior_ms: u32,
-    fresh: i32,
-    frame: i32,
-    love_ticks: i32,
-    gait: Gait,
+    pub x: i32,
+    pub y: i32,
+    pub base_y: i32,
+    pub direction: i32,
+    pub behavior: Behavior,
+    pub behavior_ms: u32,
+    pub fresh: i32,
+    pub frame: i32,
+    pub love_ticks: i32,
+    pub gait: Gait,
 }
 
-#[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Meeting {
-    cooldown: i32,
+    pub cooldown: i32,
     elapsed: u32,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Bounds {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
 }
 
 const _: () = {
-    assert!(size_of::<Motion>() == 64);
-    assert!(size_of::<Meeting>() == 8);
     assert!(size_of::<Bounds>() == 16);
 };
 
-#[unsafe(no_mangle)]
-pub extern "C" fn motion_begin(p: &mut Motion, state: i32) {
+pub fn motion_begin(p: &mut Motion, state: i32) {
     p.behavior.begin(state);
     p.behavior_ms = 0;
     p.frame = p.behavior.frame(p.gait.slot);
@@ -94,27 +90,26 @@ impl Meeting {
 
 // A meeting resets both clocks. Consume the time up to each possible
 // meeting first, then apply any remaining time to the resulting actions.
-#[unsafe(no_mangle)]
-pub extern "C" fn motion_simulate(
+pub fn motion_simulate(
     a: &mut Motion,
     b: &mut Motion,
     meeting: &mut Meeting,
-    active_a: i32,
-    active_b: i32,
+    active_a: bool,
+    active_b: bool,
     size: i32,
     mut elapsed: u32,
 ) {
-    let together = active_a != 0 && active_b != 0;
+    let together = active_a && active_b;
     while elapsed > 0 {
         let step = if together {
             elapsed.min(TICK - meeting.elapsed)
         } else {
             elapsed
         };
-        if active_a != 0 {
+        if active_a {
             a.advance(step, size);
         }
-        if active_b != 0 {
+        if active_b {
             b.advance(step, size);
         }
         elapsed -= step;
@@ -128,8 +123,7 @@ pub extern "C" fn motion_simulate(
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn motion_walk(
+pub fn motion_walk(
     p: &mut Motion,
     bounds: &Bounds,
     size: i32,
@@ -147,7 +141,7 @@ pub extern "C" fn motion_walk(
     }
     let speed_index = speed_index.clamp(0, 2);
     let speed = speed_index + 1;
-    let stride = if uses_run_gait(p.behavior.state, speed_index) != 0 {
+    let stride = if uses_run_gait(p.behavior.state, speed_index) {
         run_advance(&mut p.gait, elapsed, speed);
         RUN_STRIDE
     } else {
@@ -179,13 +173,13 @@ mod tests {
         a.behavior.remaining = 100;
         b.behavior.remaining = 100;
         let mut clock = Meeting::default();
-        motion_simulate(&mut a, &mut b, &mut clock, 1, 1, 224, 49);
-        motion_simulate(&mut a, &mut b, &mut clock, 1, 0, 224, 250);
+        motion_simulate(&mut a, &mut b, &mut clock, true, true, 224, 49);
+        motion_simulate(&mut a, &mut b, &mut clock, true, false, 224, 250);
         assert_eq!(
             (clock.elapsed, a.behavior.elapsed, b.behavior.elapsed),
             (49, 5, 0)
         );
-        motion_simulate(&mut a, &mut b, &mut clock, 1, 1, 224, 1);
+        motion_simulate(&mut a, &mut b, &mut clock, true, true, 224, 1);
         assert_eq!((a.behavior.state, b.behavior.state), (ALERT, ALERT));
         assert_eq!((a.love_ticks, b.love_ticks, clock.cooldown), (64, 64, 600));
     }

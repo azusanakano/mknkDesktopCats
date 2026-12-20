@@ -1,0 +1,349 @@
+//! Use the Windows codecs, INI APIs and popup menus, only inside a temporary profile.
+use super::*;
+use std::fs;
+
+#[cfg_attr(target_env = "msvc", link(name = "gdiplus"))]
+#[link(name = "gdi32")]
+#[link(name = "bcrypt")]
+#[cfg_attr(target_env = "msvc", link(name = "shlwapi"))]
+#[link(name = "comdlg32")]
+#[link(name = "user32")]
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn GetProcessHeap() -> Handle;
+    fn GetSubMenu(h: Handle, i: i32) -> Handle;
+    fn GetMenuItemCount(h: Handle) -> i32;
+    fn GetMenuItemID(h: Handle, i: i32) -> u32;
+    fn GetMenuStringW(h: Handle, i: u32, text: *mut u16, max: i32, flags: u32) -> i32;
+}
+fn menu() {
+    unsafe {
+        let parent = CreatePopupMenu();
+        assert_ne!(parent, 0);
+        library_menu(parent);
+        let lib = GetSubMenu(parent, 0);
+        assert_eq!(GetMenuItemCount(lib), 7);
+        for i in 0..2 {
+            let save = GetSubMenu(lib, i);
+            let load = GetSubMenu(lib, i + 3);
+            assert_eq!((GetMenuItemCount(save), GetMenuItemCount(load)), (12, 3));
+            assert_eq!(
+                (GetMenuItemID(save, 11), GetMenuItemID(load, 2)),
+                (1411 + i as u32 * 12, 1435 + i as u32 * 12)
+            );
+            let mut text = [0; 128];
+            let n = GetMenuStringW(load, 0, text.as_mut_ptr(), 128, 0x400);
+            assert!(n > 0);
+            assert_eq!(String::from_utf16_lossy(&text[..n as usize]), "1　麦&&空🐾");
+        }
+        assert_eq!(GetMenuItemID(GetSubMenu(lib, 6), 2), 1459);
+        assert_ne!(DestroyMenu(parent), 0);
+    }
+}
+
+fn pixels(block: &Block, count: usize) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(block.ptr, count * FRAME_BYTES) }
+}
+fn codec(dir: &std::path::Path) {
+    let blob = fs::read("build/assets/sprites.rle").unwrap();
+    let mut expected = vec![0; COUNT * FRAME_BYTES];
+    Sprites::parse(&blob)
+        .unwrap()
+        .decode_all(&mut expected)
+        .unwrap();
+    let saved = dir.join("saved.png");
+    fs::write(&saved, []).unwrap();
+    let path = path(&saved);
+    let open = |src, folder, dest| {
+        png::load(src, folder, dest, None).map(|image| (image.count, image.pixels))
+    };
+    assert_eq!(open(path.as_ptr(), null(), null()).err(), Some(READ_ERROR));
+    for (i, file) in [
+        w!("build\\assets\\yuri_all.png"),
+        w!("build\\assets\\onyankopon_all.png"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (n, block) = open(file, DIRECTORY.get().as_ptr(), path.as_ptr()).unwrap();
+        assert_eq!(n, 31);
+        let raw = pixels(&block, 31);
+        assert!(
+            raw[..15 * FRAME_BYTES] == expected[i * 15 * FRAME_BYTES..(i + 1) * 15 * FRAME_BYTES]
+        );
+        assert!(
+            raw[15 * FRAME_BYTES..]
+                == expected[(30 + i * 16) * FRAME_BYTES..(46 + i * 16) * FRAME_BYTES]
+        );
+        assert_eq!(
+            open(
+                w!("build\\assets\\sprites.rle"),
+                DIRECTORY.get().as_ptr(),
+                path.as_ptr()
+            )
+            .err(),
+            Some(READ_ERROR)
+        );
+        assert_eq!(
+            open(
+                w!("build\\assets\\yuri_walk8.png"),
+                w!("build\\assets\\sprites.rle\\bad"),
+                path.as_ptr()
+            )
+            .err(),
+            Some(SAVE_ERROR)
+        );
+        let (n, again) = open(path.as_ptr(), null(), null()).unwrap();
+        assert_eq!(n, 31);
+        assert!(raw == pixels(&again, 31));
+    }
+    let (n, walk) = open(w!("build\\assets\\onyankopon_walk8.png"), null(), null()).unwrap();
+    assert_eq!(n, 8);
+    assert!(pixels(&walk, 8) == &expected[15 * FRAME_BYTES..23 * FRAME_BYTES]);
+    let (n, sit) = open(w!("build\\assets\\rest\\yuri_sit.png"), null(), null()).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        pixels(&sit, 1)
+            .chunks_exact(4)
+            .rposition(|p| p[3] >= 20)
+            .unwrap()
+            / SIDE
+            + 1,
+        349
+    );
+    fs::remove_file(saved).unwrap();
+    assert_eq!(open(path.as_ptr(), null(), null()).err(), Some(MISSING));
+}
+
+// The 8-pose and 31-pose sheets begin with the exact same walk cycle.
+fn gallery_sheet_change(dir: &std::path::Path) {
+    let file = dir.join("saved-cat1-b.png");
+    let decoded = png::open(path(&file).as_ptr()).unwrap();
+    assert_eq!(decoded.count, 8);
+    let snapshot = Some(Snapshot::Png(decoded.id));
+    drop(decoded);
+    let ini = dir.join("settings.ini");
+    let before = fs::read(&ini).unwrap();
+    let old = dir.join("custom-cat2-b.png");
+    let live = fs::read(&old).unwrap();
+    fs::copy("build/assets/yuri_all.png", &file).unwrap();
+    assert_eq!(select(1, 0, snapshot), IMAGE_CHANGED);
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(fs::read(&old).unwrap(), live);
+    assert!(!dir.join("custom-cat2.png").exists());
+    assert_eq!(counts(), [0, 1]);
+    assert_eq!(name(1), "ミケ");
+    fs::copy("build/assets/yuri_walk8.png", file).unwrap();
+    assert_eq!(select(1, 0, snapshot), OK);
+}
+
+// Two transparent 64x64 PNGs. Only red at (31,31) changes from 0 to 1.
+// With alpha 64 both colors round to zero in the display buffer.
+fn save_before_color_rounding(dir: &std::path::Path) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let original = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAOUlEQVR42u3QMQ0AAAjAMKQhBelIwQEXfG0yA4sAAAAAAAAA+FCdawYYYIABBhhgAAAAAAAAAMClAcz0YAEO5RYyAAAAAElFTkSuQmCC").unwrap();
+    let changed = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAQElEQVR42u3SQQ0AMAgEQeoMKZVeKXXAj/BgJjkDm4sAAAAAAAAA6HBflhNAgD0BjgcIIIAA6wIAAAAAAAAAEz7tmGACe2zbHAAAAABJRU5ErkJggg==").unwrap();
+    let input = dir.join("input.png");
+    let live = dir.join("custom-cat1-b.png");
+    let ini = dir.join("settings.ini");
+    fs::write(&input, &original).unwrap();
+    assert_eq!(set_image(0, path(&input).as_ptr()), OK);
+    assert_eq!(save_slot(11, 1), OK);
+    let before = fs::read(&ini).unwrap();
+    for restored in [false, true] {
+        if restored {
+            restart();
+        }
+        fs::write(&live, &changed).unwrap();
+        assert_eq!(save_slot(11, 0), IMAGE_CHANGED);
+        assert_eq!(fs::read(&ini).unwrap(), before);
+        assert_eq!(LIBRARY[11].get().source.file, 0);
+        assert!(!dir.join("saved-cat12-b.png").exists());
+        fs::write(&live, &original).unwrap();
+    }
+    assert_eq!(save_slot(11, 0), OK);
+    assert_eq!(fs::read(dir.join("saved-cat12-b.png")).unwrap(), original);
+    assert_eq!(delete(11), OK);
+    assert_eq!(set_image(0, null()), OK);
+    fs::remove_file(input).unwrap();
+}
+
+// If settings.ini cannot be read on startup, the occupied slot must never
+// be offered as empty. Trying to fill it could erase its active PNG.
+fn locked_start(dir: &std::path::Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let settings = dir.join("settings.ini");
+    let saved = dir.join("saved-cat1-b.png");
+    let before = fs::read(&settings).unwrap();
+    let image = fs::read(&saved).unwrap();
+    free_sprites();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&settings)
+        .unwrap();
+    // Failure must stop startup before any defaults can replace live data.
+    assert_eq!(load_profile(), Err(32));
+    assert_eq!(LIBRARY[0].get().source.file, 2);
+    assert_eq!(SETTINGS.get().speed, 2);
+    assert_eq!(name(0), "麦&空🐾");
+    drop(lock);
+    assert_eq!(fs::read(&settings).unwrap(), before);
+    assert!(
+        fs::read(&saved).is_ok_and(|v| v == image),
+        "a failed save deleted the occupied slot's active PNG"
+    );
+    assert_eq!(load_profile(), Ok([OK, OK]));
+    assert_eq!(counts(), [8, 0]);
+    assert_eq!(LIBRARY[0].get().source.file, 2);
+    assert_eq!(name(0), "麦&空🐾");
+}
+
+fn restart() {
+    free_sprites();
+    assert_eq!(load_profile(), Ok([OK, OK]));
+}
+fn path(p: &std::path::Path) -> Path {
+    let units: Vec<_> = p.to_str().unwrap().encode_utf16().collect();
+    assert!(units.len() < 260);
+    Path::from(&units)
+}
+fn name(cat: usize) -> String {
+    String::from_utf16_lossy(current(cat).units())
+}
+fn counts() -> [i32; 2] {
+    IMAGES.each_ref().map(|p| p.get().count)
+}
+fn ini(section: W, key: W, v: W) {
+    assert_ne!(
+        unsafe { WritePrivateProfileStringW(section, key, v, PROFILE.get().as_ptr()) },
+        0
+    )
+}
+
+// Exercise the whole sequence in one test, on the same thread as the app globals.
+#[test]
+fn windows_png_library_migration_and_recovery() {
+    let scratch = tempfile::tempdir_in(std::env::current_dir().unwrap().join("build")).unwrap();
+    let dir = scratch.path();
+    let settings = dir.join("settings.ini");
+    HEAP.set(unsafe { GetProcessHeap() });
+    DIRECTORY.set(Wide::from(path(dir).units()));
+    PROFILE.set(path(&settings));
+    assert_eq!(load_profile(), Ok([OK, OK]));
+    assert!(!settings.exists());
+    codec(dir);
+    ini(w!("other"), w!("keep"), w!("42"));
+    load_settings();
+    let s = SETTINGS.get();
+    assert_eq!(
+        (s.size, s.speed, s.auto_hide, s.visible, s.positions[0].x),
+        (1, 1, 1, [1, 1], -30000)
+    );
+    ini(SECTION, w!("speed"), w!("9"));
+    ini(SECTION, w!("yuri-x"), w!("-202"));
+    load_settings();
+    assert_eq!(
+        (SETTINGS.get().speed, SETTINGS.get().positions[0].x),
+        (2, -202)
+    );
+    let old = dir.join("custom-cat1.png");
+    fs::copy("build/assets/yuri_walk8.png", &old).unwrap();
+    assert_eq!(rename(0, wide!("麦&空🐾")), OK);
+    restart();
+    assert_eq!(counts(), [8, 0]);
+    assert_eq!(save_slot(0, 0), OK);
+    assert_eq!(save_slot(11, 1), OK);
+    locked_start(dir);
+    fs::copy("build/assets/onyankopon_walk8.png", &old).unwrap();
+    assert_eq!(save_slot(11, 0), IMAGE_CHANGED);
+    assert_eq!(set_image(0, null()), OK);
+    // Deny replacement while keeping the INI readable for CopyFileW.
+    let before = fs::read(&settings).unwrap();
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1 | 2)
+            .open(&settings)
+            .unwrap();
+        assert_eq!(rename(0, wide!("後から変更")), MISSING);
+        assert_eq!(name(0), "麦&空🐾");
+        assert_eq!(fs::read(&settings).unwrap(), before);
+    }
+    assert_eq!(rename(0, wide!("後から変更")), OK);
+    load_names();
+    assert_eq!(name(0), "後から変更");
+    assert_eq!(
+        set_image(1, w!("build\\assets\\rest\\onyankopon_sit.png")),
+        OK
+    );
+    assert_eq!(rename(1, wide!("ミケ")), OK);
+    assert_eq!(save_slot(1, 1), OK);
+    restart();
+    menu();
+    assert_eq!(select(0, 11, None), OK);
+    assert_eq!(IMAGES[0].get().source.origin, 1);
+    assert_eq!(name(0), "オニャンコポン");
+    gallery_sheet_change(dir);
+    assert_eq!(IMAGES[1].get().source.origin, 0);
+    assert_eq!(name(1), "麦&空🐾");
+    let writable = settings.metadata().unwrap().permissions();
+    let mut perms = writable.clone();
+    perms.set_readonly(true);
+    fs::set_permissions(&settings, perms).unwrap();
+    for result in [select(1, 1, None), save_slot(1, 1), delete(0)] {
+        assert_eq!(result, SAVE_ERROR)
+    }
+    assert_eq!(counts(), [0, 8]);
+    assert_eq!(name(1), "麦&空🐾");
+    fs::set_permissions(&settings, writable).unwrap();
+    restart();
+    assert_eq!(IMAGES[0].get().source.origin, 1);
+    assert_eq!(counts(), [0, 8]);
+    assert_eq!(name(1), "麦&空🐾");
+    assert_eq!(select(0, 1, None), OK);
+    assert_eq!(name(0), "ミケ");
+    assert_eq!(save_slot(0, 0), OK);
+    assert_eq!(select(0, 0, None), OK);
+    assert_eq!(counts(), [1, 8]);
+    let saved = dir.join(if LIBRARY[0].get().source.file == 2 {
+        "saved-cat1-b.png"
+    } else {
+        "saved-cat1.png"
+    });
+    fs::copy("build/assets/sprites.rle", &saved).unwrap();
+    assert_eq!(select(1, 0, None), READ_ERROR);
+    fs::remove_file(&saved).unwrap();
+    assert!(select(1, 0, None) <= 0);
+    assert_eq!(counts(), [1, 8]);
+    assert_eq!(name(1), "麦&空🐾");
+    for i in [0, 1, 11] {
+        assert_eq!(delete(i), OK)
+    }
+    restart();
+    assert!(LIBRARY.iter().all(|item| item.get().name.empty()));
+    assert_eq!(counts(), [1, 8]);
+    assert_eq!(name(0), "ミケ");
+    assert_eq!(name(1), "麦&空🐾");
+    for i in 0..2 {
+        assert_eq!(set_image(i, null()), OK)
+    }
+    assert_eq!(
+        unsafe { GetPrivateProfileIntW(w!("other"), w!("keep"), 0, PROFILE.get().as_ptr()) },
+        42
+    );
+    for value in [w!("broken"), w!("?")] {
+        ini(w!("saved-cats"), w!("12"), value);
+        load_library();
+        assert!(!LIBRARY[11].get().name.empty());
+        assert_eq!(select(0, 11, None), READ_ERROR);
+    }
+    assert_eq!(delete(11), OK);
+    save_before_color_rounding(dir);
+    ini(SECTION, w!("cat1-image"), w!("broken"));
+    assert_eq!(restore(0), READ_ERROR);
+    free_sprites();
+    fs::remove_file(settings).unwrap();
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+}

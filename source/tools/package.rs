@@ -1,0 +1,405 @@
+//! Construct a reproducible ZIP from explicit inputs. Never recurse into a
+//! user's checkout or include local cat profiles, temporary files, or old ZIPs.
+use super::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::PathBuf,
+};
+use tempfile::NamedTempFile;
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+const FILES: &str = include_str!("release-files.txt");
+const MANIFEST: &str = "SHA256SUMS.txt";
+const EXE: &str = "mknkDesktopCats.exe";
+// This separate application ships unchanged, including its own checksum.
+const COMPANION: &str = "mknkKotaroChako_1.0.0/mknkKotaroChako.exe";
+const COMPANION_LIST: &str = "mknkKotaroChako_1.0.0/SHA256SUMS.txt";
+const COMPANION_SHA256: &str = "c3d638e1fcf809bee6c82eb2f663cd83aecda397a86e5f68638d480440089986";
+
+/// The PNG templates ship with the release, but the preview command must
+/// never overwrite a template that someone may have edited locally.
+fn copies() -> BTreeMap<String, String> {
+    let mut pairs = BTreeMap::new();
+    for file in [
+        "asset-report.json",
+        "rest-import.json",
+        "reference-import.json",
+    ] {
+        pairs.insert(format!("preview/{file}"), file.to_owned());
+    }
+    for (name, label) in assets::CATS
+        .into_iter()
+        .zip(["ゆりちゃん", "オニャンコポン"])
+    {
+        pairs.insert(
+            format!("preview/{name}_walk8.png"),
+            format!("{name}_walk8.png"),
+        );
+        pairs.insert(
+            format!("猫の着せ替え/歩く猫/{label}.png"),
+            format!("{name}_walk8.png"),
+        );
+        pairs.insert(
+            format!("猫の着せ替え/全動作/{label}.png"),
+            format!("{name}_all.png"),
+        );
+        for i in 1..=8 {
+            let file = format!("{name}_walk_{i:02}.png");
+            pairs.insert(
+                format!("preview/walk_frames/{file}"),
+                format!("walk/{file}"),
+            );
+        }
+        for action in assets::REST {
+            let file = format!("{name}_{action}.png");
+            pairs.insert(
+                format!("preview/rest_frames/{file}"),
+                format!("rest/{file}"),
+            );
+        }
+    }
+    pairs
+}
+
+// The preview also uses the run atlases and the embedded sprite bundle.
+// Always hash the same set, including assets with multiple destinations.
+type Assets = BTreeMap<String, String>;
+fn asset_hash(name: &str, data: &[u8]) -> Result<String> {
+    if name.ends_with(".json") {
+        return Ok(sha(std::str::from_utf8(data)?.replace("\r\n", "\n")));
+    }
+    Ok(sha(data))
+}
+fn generated(root: &Path) -> Result<Assets> {
+    let dir = root.join("source").join(assets::ASSETS);
+    let mut names: BTreeSet<_> = copies().into_values().collect();
+    names.extend(assets::CATS.map(|cat| format!("{cat}_run_cycle.png")));
+    names.insert("sprites.rle".to_owned());
+    names
+        .into_iter()
+        .map(|name| {
+            let digest = asset_hash(&name, &read(dir.join(&name))?)?;
+            Ok((name, digest))
+        })
+        .collect()
+}
+fn stamp(hashes: &Assets) -> Result<String> {
+    Ok(sha(serde_json::to_vec(hashes)?))
+}
+pub fn asset_stamp(root: &Path) -> Result<String> {
+    stamp(&generated(root)?)
+}
+
+// The version alone cannot distinguish two builds from the same checkout.
+// Keep generated reports out of their own fingerprints. The package step
+// hashes the bytes it actually placed in the ZIP, not a second disk read.
+const REFERENCE: &str = "source/build/reference-validation.json";
+const REPORT: &str = "source/tests/validation-report.json";
+const PREVIEW_RECORD: &str = "source/build/preview-validation.json";
+const VIEWER: &str = "preview/walk-check.html";
+const VIDEO: &str = "preview/walk-preview.mp4";
+const COMPILED: &str = "build/compiled.json";
+
+fn release_file(root: &Path, name: &str) -> Result<Vec<u8>> {
+    ensure!(
+        !name.is_empty()
+            && name != MANIFEST
+            && name
+                .split('/')
+                .all(|s| !matches!(s, "" | "." | "..") && !s.contains(['\\', ':'])),
+        "unsafe release path {name}"
+    );
+    let path = root.join(name);
+    ensure!(
+        path.is_file() && path.canonicalize()? == path,
+        "expected a regular file at {name}"
+    );
+    read(path)
+}
+
+fn input(name: &str) -> bool {
+    name.starts_with("source/") && !name.ends_with(".md") && name != REPORT
+}
+fn fingerprint(entries: &BTreeMap<&str, String>) -> String {
+    let mut hash = Sha256::new();
+    for (path, digest) in entries.iter().filter(|(p, _)| input(p)) {
+        hash.update(path.as_bytes());
+        hash.update([0]);
+        hash.update(digest.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+pub fn inputs(root: &Path, include_tests: bool) -> Result<String> {
+    let root = root.canonicalize()?;
+    let mut files = BTreeMap::new();
+    for name in FILES.lines().filter(|p| input(p)) {
+        if !include_tests
+            && (name.starts_with("source/tests/")
+                || name == "source/art_source/icon/mknkDesktopCats.ico")
+        {
+            continue;
+        }
+        files.insert(name, sha(release_file(&root, name)?));
+    }
+    Ok(fingerprint(&files))
+}
+pub fn record_build(before: &str) -> Result<()> {
+    ensure!(
+        inputs(Path::new(".."), false)? == before,
+        "sources changed during build"
+    );
+    let exe = sha(read(Path::new("dist").join(EXE))?);
+    let assets = asset_stamp(Path::new(".."))?;
+    write(
+        COMPILED,
+        json!({"inputs":before, "exe":exe, "assets":assets}).to_string(),
+    )
+}
+fn built_assets(record: &Value) -> Result<String> {
+    let actual = asset_stamp(Path::new(".."))?;
+    ensure!(
+        record["assets"] == actual,
+        "generated assets changed, run build again"
+    );
+    Ok(actual)
+}
+pub fn verify_build(exe: &[u8]) -> Result<String> {
+    let record = json_file(COMPILED).context("run build before check")?;
+    ensure!(
+        record["inputs"] == inputs(Path::new(".."), false)? && record["exe"] == sha(exe),
+        "source or EXE changed since compilation, run build again"
+    );
+    built_assets(&record)
+}
+
+fn preview_record(
+    root: &Path,
+    sources: &str,
+    assets: &str,
+    html: &[u8],
+    video: &[u8],
+) -> Result<()> {
+    let record = json!({"inputs":sources, "assets":assets, "html":sha(html), "video":sha(video)});
+    write(root.join(PREVIEW_RECORD), record.to_string())
+}
+
+pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
+    let root = Path::new("..");
+    let sources = inputs(root, true)?;
+    let assets = built_assets(&json_file(COMPILED).context("run build before preview")?)?;
+    // Keep the last working HTML and video if either renderer fails.
+    let staging = tempfile::tempdir_in("build")?;
+    let html = staging.path().join("walk-check.html");
+    let video = staging.path().join("walk-preview.mp4");
+    viewer::build(api, v, &html)?;
+    video::build(api, v, &video, None)?;
+    let (html, video) = (read(html)?, read(video)?);
+    ensure!(
+        inputs(root, true)? == sources,
+        "sources changed during preview generation"
+    );
+    ensure!(
+        asset_stamp(root)? == assets,
+        "assets changed during preview generation"
+    );
+    for (name, source) in copies() {
+        if name.starts_with("preview/") {
+            let path = root.join(name);
+            let bytes = read(Path::new(assets::ASSETS).join(source))?;
+            if fs::read(&path).ok().as_ref() != Some(&bytes) {
+                write(path, bytes)?;
+            }
+        }
+    }
+    write(root.join(VIEWER), &html)?;
+    write(root.join(VIDEO), &video)?;
+    preview_record(root, &sources, &assets, &html, &video)?;
+    println!("{}", root.join(VIDEO).display());
+    Ok(())
+}
+
+pub fn record_validation(root: &Path, bytes: &[u8]) -> Result<()> {
+    write(root.join(REFERENCE), bytes)?;
+    write(root.join(REPORT), bytes)
+}
+
+fn validate(root: &Path, v: &str, reference: &[u8]) -> Result<Value> {
+    let report: Value = serde_json::from_slice(reference)?;
+    ensure!(
+        report["result"] == "PASS"
+            && report["version"] == v
+            && report["transformedRgbaMismatches"] == 0
+            && report["originalSourceBytesVerified"] == true
+            && report["versionInformation"]["productVersion"] == v,
+        "validation report or version mismatch"
+    );
+    let hash = sha(read(root.join("source/dist").join(EXE))?);
+    ensure!(report["exeSha256"] == hash, "unvalidated dist executable");
+    Ok(report)
+}
+
+// Check the exact buffers handed to ZipWriter. A second read of the release
+// files could validate different bytes from the ones that enter the ZIP.
+fn check_entry(
+    name: &str,
+    data: &[u8],
+    v: &str,
+    reference: &[u8],
+    companion_sha: &str,
+) -> Result<()> {
+    match name {
+        REPORT => ensure!(
+            asset_hash(name, data)? == asset_hash(name, reference)?,
+            "{REPORT} differs from check"
+        ),
+        "VERSION.txt" | "source/VERSION" => {
+            ensure!(
+                std::str::from_utf8(data)?.trim() == v,
+                "version mismatch in {name}"
+            );
+        }
+        "preview/asset-report.json" => ensure!(
+            serde_json::from_slice::<Value>(data)?["version"] == v,
+            "rebuild {name} for v{v}"
+        ),
+        VIEWER => ensure!(
+            std::str::from_utf8(data)?.contains(&format!("v{v}<")),
+            "rebuild {name} for v{v}"
+        ),
+        COMPANION_LIST => ensure!(
+            std::str::from_utf8(data)?.trim_end()
+                == format!("{companion_sha}  mknkKotaroChako.exe"),
+            "unexpected checksum in {name}"
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn check_archive(file: &Path, prefix: &str, entries: &BTreeMap<&str, String>) -> Result<()> {
+    let mut zip = ZipArchive::new(fs::File::open(file)?)?;
+    ensure!(zip.len() == entries.len(), "unexpected archive size");
+    for (name, hash) in entries {
+        let mut data = vec![];
+        zip.by_name(&format!("{prefix}/{name}"))?
+            .read_to_end(&mut data)?;
+        ensure!(sha(data) == *hash, "ZIP checksum mismatch for {name}");
+    }
+    Ok(())
+}
+
+fn publish(tmp: NamedTempFile, output: &Path, manifest: &Path, bytes: &str) -> Result<()> {
+    let old = match fs::symlink_metadata(manifest) {
+        Ok(m) => {
+            ensure!(m.is_file(), "expected regular {MANIFEST}");
+            Some(read(manifest)?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    write(manifest, bytes)?;
+    let (_file, path) = tmp.into_parts();
+    if let Err(e) = persist(path, output) {
+        match old {
+            Some(data) => write(manifest, data)?,
+            None => fs::remove_file(manifest)?,
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn build(root: &Path, v: &str) -> Result<PathBuf> {
+    assemble(root, v, COMPANION_SHA256)
+}
+
+fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
+    let root = root.canonicalize()?;
+    let prefix = format!("mknkDesktopCats_v{v}_Windows_x64_RustTools");
+    let output = root.join(format!("{prefix}.zip"));
+    let reference = read(root.join(REFERENCE)).context("run check before package")?;
+    let report = validate(&root, v, &reference)?;
+    let preview = json_file(root.join(PREVIEW_RECORD)).context("run preview before package")?;
+    let hashes = generated(&root)?;
+    let assets = stamp(&hashes)?;
+    ensure!(
+        report["generatedAssetsSha256"] == assets,
+        "generated assets changed since check"
+    );
+    ensure!(
+        preview["assets"] == assets,
+        "generated assets changed since preview"
+    );
+    let mut tmp = NamedTempFile::new_in(&root)?;
+    let mut zip = ZipWriter::new(tmp.as_file_mut());
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(6));
+    let mut entries = BTreeMap::new();
+    let mut copies = copies();
+    for name in FILES.lines() {
+        let data = release_file(&root, name)?;
+        check_entry(name, &data, v, &reference, companion_sha)?;
+        if let Some(built) = copies.remove(name) {
+            ensure!(
+                asset_hash(name, &data)? == hashes[&built],
+                "stale copy of {name}"
+            );
+        }
+        ensure!(
+            entries.insert(name, sha(&data)).is_none(),
+            "duplicate {name}"
+        );
+        zip.start_file(format!("{prefix}/{name}"), options)?;
+        zip.write_all(&data)?;
+    }
+    ensure!(copies.is_empty(), "missing copies {copies:?}");
+    ensure!(
+        entries.get(EXE).map(String::as_str) == report["exeSha256"].as_str(),
+        "release executable differs from validated build"
+    );
+    ensure!(
+        entries.get(COMPANION).map(String::as_str) == Some(companion_sha),
+        "unexpected {COMPANION}"
+    );
+    for required in [REPORT, "VERSION.txt", "source/VERSION", COMPANION_LIST] {
+        ensure!(entries.contains_key(required), "missing {required}");
+    }
+    let sources = fingerprint(&entries);
+    ensure!(
+        report["sourceSha256"] == sources,
+        "sources changed since check"
+    );
+    ensure!(
+        preview["inputs"] == sources,
+        "sources changed since preview"
+    );
+    for (name, key) in [(VIEWER, "html"), (VIDEO, "video")] {
+        ensure!(
+            entries.get(name).is_some_and(|hash| preview[key] == *hash),
+            "stale {name}, run preview"
+        );
+    }
+    let manifest: String = entries
+        .iter()
+        .map(|(name, digest)| format!("{digest}  {name}\n"))
+        .collect();
+    zip.start_file(format!("{prefix}/{MANIFEST}"), options)?;
+    zip.write_all(manifest.as_bytes())?;
+    zip.finish()?;
+    entries.insert(MANIFEST, sha(&manifest));
+    check_archive(tmp.path(), &prefix, &entries)?;
+    publish(tmp, &output, &root.join(MANIFEST), &manifest)?;
+    println!(
+        "{} files verified, SHA-256 {}  {}",
+        entries.len(),
+        sha(read(&output)?),
+        output.display()
+    );
+    Ok(output)
+}
+
+#[cfg(test)]
+#[path = "../tests/package.rs"]
+mod tests;

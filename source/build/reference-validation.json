@@ -1,6 +1,4 @@
 {
-  "result": "PASS",
-  "version": "1.12.7",
   "cats": [
     {
       "name": "yuri",
@@ -398,7 +396,7 @@
           "hip": {
             "upper": 92,
             "lower": 90,
-            "maxInset": 0
+            "maxInset": 0.0
           },
           "sourceCellSize": 512,
           "padding": {
@@ -436,7 +434,7 @@
           "hip": {
             "upper": 98,
             "lower": 98,
-            "maxInset": 1
+            "maxInset": 1.0
           },
           "sourceCellSize": 512,
           "padding": {
@@ -680,7 +678,7 @@
           "y": 343
         },
         {
-          "x": 129,
+          "x": 129.0,
           "y": 343
         },
         {
@@ -688,11 +686,11 @@
           "y": 343
         },
         {
-          "x": 111,
+          "x": 111.0,
           "y": 345
         },
         {
-          "x": 106,
+          "x": 106.0,
           "y": 344
         },
         {
@@ -700,17 +698,17 @@
           "y": 329
         },
         {
-          "x": 137,
+          "x": 137.0,
           "y": 331
         },
         {
-          "x": 149,
+          "x": 149.0,
           "y": 343
         }
       ],
       "far": [
         {
-          "x": 93,
+          "x": 93.0,
           "y": 336
         },
         {
@@ -726,19 +724,19 @@
           "y": 338
         },
         {
-          "x": 134,
+          "x": 134.0,
           "y": 338
         },
         {
-          "x": 123,
+          "x": 123.0,
           "y": 338
         },
         {
-          "x": 114,
+          "x": 114.0,
           "y": 338
         },
         {
-          "x": 102,
+          "x": 102.0,
           "y": 338
         }
       ]
@@ -746,11 +744,11 @@
     "onyankopon": {
       "near": [
         {
-          "x": 169,
+          "x": 169.0,
           "y": 341
         },
         {
-          "x": 145,
+          "x": 145.0,
           "y": 341
         },
         {
@@ -758,11 +756,11 @@
           "y": 341
         },
         {
-          "x": 100,
+          "x": 100.0,
           "y": 341
         },
         {
-          "x": 77,
+          "x": 77.0,
           "y": 338
         },
         {
@@ -774,13 +772,13 @@
           "y": 326
         },
         {
-          "x": 192,
+          "x": 192.0,
           "y": 341
         }
       ],
       "far": [
         {
-          "x": 73,
+          "x": 73.0,
           "y": 334
         },
         {
@@ -792,15 +790,15 @@
           "y": 321
         },
         {
-          "x": 185,
+          "x": 185.0,
           "y": 336
         },
         {
-          "x": 163,
+          "x": 163.0,
           "y": 336
         },
         {
-          "x": 142,
+          "x": 142.0,
           "y": 336
         },
         {
@@ -808,7 +806,7 @@
           "y": 336
         },
         {
-          "x": 96,
+          "x": 96.0,
           "y": 336
         }
       ]
@@ -830,10 +828,7 @@
   "cellSize": 425,
   "alphaEstimated": true,
   "alphaGroundTruthAvailable": false,
-  "embeddedAssetBytesVerified": 11522893,
   "runtimeWalkPremultipliedPixelsChecked": 2890000,
-  "exeBytes": 11568640,
-  "exeSha256": "32d990c37e9db1b65f4834ddf1e7b0f596d9466893953022b976637a56315371",
   "normalCycleMs": 1200,
   "cycleMs": {
     "slow": 2400,
@@ -842,27 +837,18 @@
   },
   "windowsDesktopLaunchTested": false,
   "windowsCpuMeasured": false,
-  "preservedFromV190": {
-    "result": "PASS",
-    "logicFilesChecked": 5,
-    "mainCodeChange": "version UI, sprite rendering, Onyankopon stride, review window, gesture menus and cadence, gallop selection and stride, application icon, heart silhouette, startup guard, drag, timers, tray recovery, resource lifetime, profile replacement, packed frame ranges, display changes, mouse coordinates and meeting clocks, paired resize, drag cancellation and work area validation, Rust simulation and rendering, double click eligibility",
-    "preservedMainFunctionsFromV1126": 62,
-    "compatibilityTracesV1126": {
-      "gait": "b7a004b6d54fe55a5117b64443f37f62fb0646243ea424fb0fbc60973a7a1ac4",
-      "behavior": "3b4446a87f9fcac278175e95d8216a157b8d27879ddb02a4136d83069620cd40",
-      "gestures": "57dde8825cce3befebe4504e68b9eda495d2e5dabd7769292f80ab09059dde55"
-    },
-    "restPngFilesByteIdentical": 12,
-    "allRestRgbaAndImportParametersUnchanged": true,
-    "ordinaryWalkClockUnchanged": true,
-    "ordinaryYuriWalkMovementUnchanged": true,
-    "settingsKeysAndPathUnchanged": true,
-    "jumpTrajectoryUnchanged": true
-  },
+  "embeddedAssetBytesVerified": 11522893,
+  "premultipliedPixelsChecked": 11198750,
+  "generatedAssetsSha256": "f85c42c220ef20cac306414b573f4be7b17b3e723d43e7f1241dfbcc4ee2bc66",
+  "sourceSha256": "d69557cafc52902a12a7d512933ef6ab6e3a8af3bbbb0e8f0a59d5c39841f82f",
+  "result": "PASS",
+  "version": "2.0.0",
+  "exeBytes": 11636224,
+  "exeSha256": "5b1ef2e96f799c3f86a726bfef3666835e7a7af5b7ba4e1f37acc9c7e59a4415",
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "1.12.7",
-    "fileVersion": "1.12.7.0",
+    "productVersion": "2.0.0",
+    "fileVersion": "2.0.0.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,
@@ -878,6 +864,40 @@
       128,
       256
     ],
-    "windowsExplorerTested": false
+    "galleryRows": [
+      1,
+      2,
+      3
+    ],
+    "windowsExplorerTested": false,
+    "imports": [
+      "advapi32.dll",
+      "bcrypt.dll",
+      "comdlg32.dll",
+      "gdi32.dll",
+      "gdiplus.dll",
+      "kernel32.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "user32.dll"
+    ]
+  },
+  "windowsNativeApiTested": true,
+  "preservedFromV190": {
+    "result": "PASS",
+    "runtime": "Rust",
+    "desktopTraceV1140": "3e272028884068c6485ba0ef09fe67a52c2239ced25308b8522aca84a353e8d7",
+    "desktopStatesChecked": 18720,
+    "compatibilityTracesV1126": {
+      "gait": "b7a004b6d54fe55a5117b64443f37f62fb0646243ea424fb0fbc60973a7a1ac4",
+      "behavior": "3b4446a87f9fcac278175e95d8216a157b8d27879ddb02a4136d83069620cd40",
+      "gestures": "57dde8825cce3befebe4504e68b9eda495d2e5dabd7769292f80ab09059dde55"
+    },
+    "restPngFilesByteIdentical": 12,
+    "allRestRgbaAndImportParametersUnchanged": true,
+    "ordinaryWalkClockUnchanged": true,
+    "ordinaryYuriWalkMovementUnchanged": true,
+    "legacySettingsKeysAndPathUnchanged": true,
+    "jumpTrajectoryUnchanged": true
   }
 }

@@ -1,0 +1,401 @@
+//! Notification icon, context menu and native dialogs.
+use super::*;
+
+local!(NOTE:Tray=unsafe{core::mem::zeroed()});
+local!(TRAY_ADDED:i32=0);
+static PENDING: Local<bool> = Local::new(false);
+static RETRY: Local<u32> = Local::new(0);
+const SAVE: u32 = 1400;
+const LOAD: u32 = SAVE + 2 * SLOTS as u32;
+const DELETE: u32 = LOAD + 2 * SLOTS as u32;
+const END: u32 = DELETE + SLOTS as u32;
+pub(super) const GALLERY: u32 = 1470;
+const LIB_TITLE: W = w!("猫を保存・切り替え");
+const RENAME: W = w!("猫の名前を変更");
+const CHOOSE: W = w!("猫の画像を変更");
+const DEFAULT_TITLE: &str = concat!("ゆりちゃん ＆ オニャンコポン  v", env!("CATS_VERSION"));
+#[used]
+static DEFAULT_TITLE_W: [u16; DEFAULT_TITLE.len() + 1] = crate::text::literal(DEFAULT_TITLE);
+
+pub(super) fn label(cat: usize, numbered: bool, suffix: &[u16]) -> Label {
+    let numbered = numbered || current(0) == current(1);
+    let mut s = Label::default();
+    if numbered {
+        s.push(
+            if cat == 0 {
+                wide!("1匹目（")
+            } else {
+                wide!("2匹目（")
+            },
+            false,
+        )
+    }
+    s.push(current(cat).units(), true);
+    if numbered {
+        s.push(wide!("）"), false)
+    }
+    s.push(suffix, false);
+    s
+}
+fn title(menu: bool) -> Label {
+    if NAMES.iter().all(|n| n.get().empty()) {
+        return Label::from(&DEFAULT_TITLE_W);
+    }
+    let mut s = Label::default();
+    s.push(current(0).units(), menu);
+    s.push(wide!(" ＆ "), false);
+    s.push(current(1).units(), menu);
+    s.push(wide!(concat!("  v", env!("CATS_VERSION"))), false);
+    s
+}
+pub(super) fn refresh_tip() {
+    RETRY.set(0);
+    NOTE.edit(|t| t.tip = title(false).0);
+    PENDING.set(unsafe { Shell_NotifyIconW(1, NOTE.ptr()) == 0 });
+}
+pub(super) fn add_tray() {
+    RETRY.set(0);
+    PENDING.set(false);
+    let mut icon = SMALL_ICON.get();
+    if icon == 0 {
+        icon = unsafe { LoadIconW(INSTANCE.get(), ICON) }
+    }
+    NOTE.set(Tray {
+        bytes: size_of::<Tray>() as u32,
+        owner: CONTROLLER.get(),
+        id: 1,
+        flags: 7,
+        message: TRAY,
+        icon,
+        tip: title(false).0,
+        rest: [0; 680],
+    });
+    TRAY_ADDED.set(i32::from(unsafe { Shell_NotifyIconW(0, NOTE.ptr()) } != 0));
+}
+pub(super) fn retry_tray(ms: u32) {
+    let added = TRAY_ADDED.get() != 0;
+    if CONTROLLER.get() == 0 || (added && !PENDING.get()) {
+        return;
+    }
+    RETRY.set(RETRY.get() + ms);
+    if RETRY.get() >= 5000 {
+        if added { refresh_tip() } else { add_tray() }
+    }
+}
+pub(super) fn remove_tray() {
+    if TRAY_ADDED.0.replace(0) != 0 {
+        unsafe {
+            Shell_NotifyIconW(2, NOTE.ptr());
+        }
+    }
+}
+
+const RUN_KEY: W = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const USER: Handle = 0x80000001u32 as i32 as isize as usize;
+fn autostart() -> bool {
+    let (mut key, mut len, mut kind) = (0, 0, 0);
+    unsafe {
+        if RegOpenKeyExW(USER, RUN_KEY, 0, 1, &mut key) != 0 {
+            return false;
+        }
+        let ok = RegQueryValueExW(key, PRODUCT, null_mut(), &mut kind, null_mut(), &mut len) == 0;
+        RegCloseKey(key);
+        ok && kind == 1 && len > 2
+    }
+}
+fn set_autostart(enable: bool) -> bool {
+    let mut key = 0;
+    unsafe {
+        if RegCreateKeyExW(USER, RUN_KEY, 0, null_mut(), 0, 3, 0, &mut key, null_mut()) != 0 {
+            return false;
+        }
+        let ok = if enable {
+            let mut line = [0u16; 920];
+            line[0] = 34;
+            let n = GetModuleFileNameW(0, line[1..].as_mut_ptr(), 895);
+            if n == 0 || n >= 895 {
+                false
+            } else {
+                line[n as usize + 1] = 34;
+                RegSetValueExW(key, PRODUCT, 0, 1, line.as_ptr().cast(), (n + 3) * 2) == 0
+            }
+        } else {
+            matches!(RegDeleteValueW(key, PRODUCT), 0 | 2)
+        };
+        RegCloseKey(key);
+        ok
+    }
+}
+
+fn popup() -> Handle {
+    unsafe { CreatePopupMenu() }
+}
+fn item(menu: Handle, id: u32, text: W, checked: bool) {
+    unsafe {
+        AppendMenuW(menu, if checked { 8 } else { 0 }, id as usize, text);
+    }
+}
+fn disabled(menu: Handle, text: W) {
+    unsafe {
+        AppendMenuW(menu, 1, 0, text);
+    }
+}
+fn divider(menu: Handle) {
+    unsafe {
+        AppendMenuW(menu, 0x800, 0, null());
+    }
+}
+fn submenu(menu: Handle, child: Handle, text: W) {
+    if child != 0 && unsafe { AppendMenuW(menu, 0x10, child, text) == 0 } {
+        unsafe {
+            DestroyMenu(child);
+        }
+    }
+}
+const ACTIONS: [W; 13] = [
+    w!("歩く"),
+    w!("座る（まばたき）"),
+    w!("眠る"),
+    w!("伸びをする"),
+    w!("前足を振る"),
+    w!("ジャンプする"),
+    w!("こちらを見る"),
+    w!("走る"),
+    w!("首をかしげる"),
+    w!("しょんぼりする"),
+    w!("あたりを見回す"),
+    w!("手元を確かめる"),
+    w!("パソコンを打つ"),
+];
+const BASES: [u32; 2] = [1100, 1120];
+pub(super) fn actions(cat: usize, base: u32) -> Handle {
+    let menu = popup();
+    if menu != 0 {
+        let active = PETS[cat].get().motion.behavior.state;
+        for (i, text) in ACTIONS.iter().enumerate() {
+            item(menu, base + i as u32, *text, active == i as i32)
+        }
+    }
+    menu
+}
+pub(super) fn dispatch(id: u32) -> bool {
+    for (i, base) in BASES.into_iter().enumerate() {
+        if (base..base + ACTIONS.len() as u32).contains(&id) {
+            begin(&PETS[i], (id - base) as i32);
+            PETS[i].edit(|p| p.motion.fresh = 0);
+            MEETING.edit(|m| m.cooldown = 600);
+            return true;
+        }
+    }
+    false
+}
+fn slot_label(slot: usize, menu: bool) -> Label {
+    let mut text = Label::from(number(slot as i32 + 1).units());
+    text.push(wide!("　"), false);
+    let name = LIBRARY[slot].get().name;
+    text.push(
+        if name.empty() {
+            wide!("＋ 空き枠")
+        } else {
+            name.units()
+        },
+        menu,
+    );
+    text
+}
+fn slots(base: u32) -> Handle {
+    let menu = popup();
+    if menu == 0 {
+        return 0;
+    }
+    let mut empty = true;
+    for (i, slot) in LIBRARY.iter().enumerate() {
+        if base >= LOAD && slot.get().name.empty() {
+            continue;
+        }
+        item(menu, base + i as u32, slot_label(i, true).as_ptr(), false);
+        empty = false;
+    }
+    if empty {
+        disabled(menu, w!("まだ保存した猫がいません"))
+    }
+    menu
+}
+pub(super) fn library_menu(parent: Handle) {
+    let menu = popup();
+    if menu == 0 {
+        return;
+    }
+    for (base, verb) in [(SAVE, wide!("を保存")), (LOAD, wide!("を切り替え"))] {
+        for i in 0..2 {
+            submenu(
+                menu,
+                slots(base + (i * SLOTS) as u32),
+                label(i, true, verb).as_ptr(),
+            )
+        }
+        divider(menu);
+    }
+    submenu(menu, slots(DELETE), w!("保存した猫を削除"));
+    submenu(parent, menu, LIB_TITLE);
+}
+fn edit_menus(menu: Handle) {
+    let images = popup();
+    if images != 0 {
+        for i in 0..2 {
+            let img = IMAGES[i].get();
+            item(
+                images,
+                1300 + i as u32,
+                label(i, true, wide!("の画像を選ぶ…")).as_ptr(),
+                img.count > 0 || img.source.origin as usize != i,
+            );
+        }
+        divider(images);
+        item(images, 1302, w!("1匹目の画像を元に戻す"), false);
+        item(images, 1303, w!("2匹目の画像を元に戻す"), false);
+        divider(images);
+        item(images, 1304, w!("画像の作り方…"), false);
+        submenu(menu, images, CHOOSE);
+    }
+    let names = popup();
+    if names != 0 {
+        for i in 0..2 {
+            item(
+                names,
+                1310 + i as u32,
+                label(i, true, wide!("…")).as_ptr(),
+                false,
+            )
+        }
+        submenu(menu, names, RENAME);
+    }
+}
+pub(super) fn context_menu(cat: usize) {
+    let mut point = Point::default();
+    if MODAL.get() || READY.get() == 0 || unsafe { GetCursorPos(&mut point) == 0 } {
+        return;
+    }
+    let menu = popup();
+    if menu == 0 {
+        return;
+    }
+    let s = SETTINGS.get();
+    disabled(menu, title(true).as_ptr());
+    disabled(menu, w!("ネコシステム社・歩行とくつろぎ"));
+    divider(menu);
+    item(menu, GALLERY + cat as u32, w!("保存した猫の一覧…"), false);
+    library_menu(menu);
+    edit_menus(menu);
+    divider(menu);
+    for i in 0..2 {
+        item(
+            menu,
+            1001 + i as u32,
+            label(i, false, wide!("を表示")).as_ptr(),
+            PETS[i].get().visible != 0,
+        )
+    }
+    item(menu, 1003, w!("動きを一時停止"), s.paused != 0);
+    item(menu, 1004, w!("クリックをすり抜ける"), s.through != 0);
+    for i in 0..2 {
+        submenu(
+            menu,
+            actions(i, BASES[i]),
+            label(i, false, wide!("の動作")).as_ptr(),
+        )
+    }
+    for (base, name, selected, choices) in [
+        (
+            1005,
+            w!("大きさ"),
+            s.size,
+            [w!("小さめ"), w!("ふつう"), w!("大きめ")],
+        ),
+        (
+            1008,
+            w!("動く速さ"),
+            s.speed,
+            [w!("ゆっくり"), w!("ふつう"), w!("元気")],
+        ),
+    ] {
+        let sub = popup();
+        if sub != 0 {
+            for (i, text) in choices.into_iter().enumerate() {
+                item(sub, base + i as u32, text, selected == i as i32)
+            }
+            submenu(menu, sub, name);
+        }
+    }
+    divider(menu);
+    item(menu, 1011, w!("Windowsと同時に起動"), autostart());
+    item(menu, 1012, w!("全画面中は隠す"), s.auto_hide != 0);
+    item(menu, 1013, w!("2匹を呼び戻す"), false);
+    divider(menu);
+    item(menu, 1200, w!("バージョン情報…"), false);
+    item(menu, 1014, w!("終了"), false);
+    unsafe {
+        let hwnd = CONTROLLER.get();
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(menu, 2, point.x, point.y, 0, hwnd, null());
+        PostMessageW(hwnd, 0, 0, 0);
+        DestroyMenu(menu);
+    }
+}
+
+#[path = "dialogs.rs"]
+mod dialogs;
+pub(super) use dialogs::{about, cat_command};
+
+pub(super) fn command(id: u32) {
+    if MODAL.0.replace(true) {
+        return;
+    }
+    let handled = about(id) || cat_command(id);
+    MODAL.set(false);
+    if handled {
+        return;
+    }
+    // Charge elapsed time to the previous pause, action and visibility state.
+    update();
+    if dispatch(id) {
+        visibility();
+        return;
+    }
+    match id {
+        1001 | 1002 => PETS[(id - 1001) as usize].edit(|p| p.visible ^= 1),
+        1003 => SETTINGS.edit(|s| s.paused ^= 1),
+        1004 => SETTINGS.edit(|s| s.through ^= 1),
+        1005..=1007 => {
+            if !resize((id - 1005) as i32) {
+                return;
+            }
+        }
+        1008..=1010 => SETTINGS.edit(|s| s.speed = (id - 1008) as i32),
+        1011 => {
+            if !set_autostart(!autostart()) {
+                tell(w!("自動起動の設定を変更できませんでした。"), PRODUCT)
+            }
+        }
+        1012 => {
+            SETTINGS.edit(|s| s.auto_hide ^= 1);
+            if SETTINGS.get().auto_hide == 0 {
+                HIDDEN.set(0)
+            }
+        }
+        1013 => {
+            if !reset() {
+                return;
+            }
+        }
+        1014 => {
+            unsafe {
+                DestroyWindow(CONTROLLER.get());
+            }
+            return;
+        }
+        _ => return,
+    }
+    visibility();
+    save_settings();
+}

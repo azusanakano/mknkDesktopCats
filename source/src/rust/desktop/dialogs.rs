@@ -1,0 +1,198 @@
+use super::*;
+
+pub(crate) fn about(id: u32) -> bool {
+    if id != 1200 {
+        return false;
+    }
+    tell(
+        w!(concat!(
+            "ゆりちゃん ＆ オニャンコポン\nバージョン: ",
+            env!("CATS_VERSION"),
+            "\nWindows x64\n\nネコシステム社"
+        )),
+        w!("バージョン情報"),
+    );
+    true
+}
+extern "win64" fn name_proc(dialog: Handle, msg: u32, wp: usize, lp: isize) -> isize {
+    let id = wp as u16;
+    unsafe {
+        if msg == INIT {
+            let cat = lp as usize & 1;
+            SetWindowLongPtrW(dialog, USER_DATA, cat as isize);
+            let mut prompt = Label::from(if cat == 0 {
+                wide!("1匹目の")
+            } else {
+                wide!("2匹目の")
+            });
+            if lp >= 2 {
+                prompt.push(wide!("画像を変更しました。名前も変更できます。"), false);
+                SetDlgItemTextW(dialog, 2, w!("名前はそのまま"));
+            } else {
+                prompt.push(wide!("名前を入力してください。"), false)
+            }
+            SetDlgItemTextW(dialog, 101, prompt.as_ptr());
+            let mut hint = Label::from(wide!("空欄で保存すると「"));
+            hint.push(ORIGINAL[cat], false);
+            hint.push(wide!("」に戻ります。"), false);
+            SetDlgItemTextW(dialog, 102, hint.as_ptr());
+            SendDlgItemMessageW(dialog, 100, 0xc5, 24, 0);
+            SetDlgItemTextW(dialog, 100, current(cat).as_ptr());
+        } else if msg == CLOSE || (msg == COMMAND && id == 2) {
+            EndDialog(dialog, 2);
+        } else if msg == COMMAND && id == 1 {
+            let cat = GetWindowLongPtrW(dialog, USER_DATA) as usize;
+            let mut text = [0; 26];
+            GetDlgItemTextW(dialog, 100, text.as_mut_ptr(), 26);
+            match rename(cat, &text) {
+                OK => {
+                    EndDialog(dialog, 1);
+                }
+                MISSING => {
+                    message(
+                        dialog,
+                        w!("名前を保存できませんでした。設定フォルダーをご確認ください。"),
+                        RENAME,
+                        0,
+                    );
+                }
+                _ => {
+                    message(
+                        dialog,
+                        w!("名前を短くして、改行を入れずに入力してください。"),
+                        RENAME,
+                        0,
+                    );
+                }
+            }
+        } else {
+            return 0;
+        }
+    }
+    1
+}
+fn prompt(cat: usize, after_image: bool) {
+    let arg = cat as isize + if after_image { 2 } else { 0 };
+    if unsafe { DialogBoxParamW(INSTANCE.get(), 101 as W, CONTROLLER.get(), name_proc, arg) } == -1
+    {
+        tell(w!("名前の入力画面を開けませんでした。"), RENAME);
+    }
+}
+fn change_image(cat: usize, reset: bool) {
+    let mut file = Wide::default();
+    let status = if PROFILE.get().empty() {
+        SAVE_ERROR
+    } else if reset {
+        set_image(cat, null())
+    } else {
+        match png::choose(cat, &mut file) {
+            MISSING => return,
+            OK => set_image(cat, file.as_ptr()),
+            _ => READ_ERROR,
+        }
+    };
+    if status == OK {
+        if !reset {
+            prompt(cat, true)
+        }
+        return;
+    }
+    tell(
+        match status {
+            -2 => w!(
+                "背景が透明になっていないか、猫が見えません。AIに「背景を透明にしたPNGで」と頼んでください。"
+            ),
+            -4 => w!(
+                "コマの配置を確認してください。横長（2対1）は4列×2段、縦長（1対2）は4列×8段で16番目だけ空欄です。1枚絵は正方形がおすすめです。"
+            ),
+            SAVE_ERROR => w!(
+                "画像の設定を保存できませんでした。保存先の空き容量と書き込み権限を確認してください。"
+            ),
+            _ => w!(
+                "画像を読み込めませんでした。縦横64〜4096ピクセル、32MB以内の透過PNGを選んでください。"
+            ),
+        },
+        CHOOSE,
+    );
+}
+fn confirm(slot: usize, replacement: Option<Name>) -> bool {
+    let mut text = slot_label(slot, false);
+    if let Some(name) = replacement {
+        text.push(wide!("\n\nこの保存枠を「"), false);
+        text.push(name.units(), false);
+        text.push(wide!("」の画像と名前で上書きしますか？"), false);
+    } else {
+        text.push(
+            wide!("\n\n保存した画像と名前を削除しますか？\n表示中の猫はそのままです。"),
+            false,
+        );
+    }
+    message(CONTROLLER.get(), text.as_ptr(), LIB_TITLE, 4 | 0x100) == 6
+}
+fn library_command(id: u32, snapshot: Option<Snapshot>) {
+    let slot = (id - SAVE) as usize % SLOTS;
+    let occupied = !LIBRARY[slot].get().name.empty();
+    let result = if id < LOAD {
+        let cat = (id - SAVE) as usize / SLOTS;
+        if occupied && !confirm(slot, Some(current(cat))) {
+            return;
+        }
+        let result = save_slot(slot, cat);
+        if result == OK {
+            let mut text = slot_label(slot, false);
+            text.push(wide!("\n\n画像と名前を保存しました。\n「保存した猫の一覧」で画像をクリックすると切り替えられます。"),false);
+            tell(text.as_ptr(), LIB_TITLE);
+        }
+        result
+    } else if !occupied {
+        return;
+    } else if id < DELETE {
+        select((id - LOAD) as usize / SLOTS, slot, snapshot)
+    } else if confirm(slot, None) {
+        delete(slot)
+    } else {
+        return;
+    };
+    if result <= 0 {
+        tell(
+            if result == IMAGE_CHANGED && id < LOAD {
+                w!(
+                    "表示中の猫の画像ファイルが変わったため、保存を中止しました。「猫の画像を変更」から画像を選び直してください。"
+                )
+            } else if result == IMAGE_CHANGED {
+                w!("一覧の表示後に画像が変わりました。もう一度一覧を開き、画像を確認してください。")
+            } else if result == SAVE_ERROR {
+                w!(
+                    "保存できませんでした。空き容量と設定フォルダーへの書き込み権限を確認してください。"
+                )
+            } else {
+                w!(
+                    "画像を読み込めませんでした。表示中の猫は変わりません。元のPNGから画像を選び直してください。"
+                )
+            },
+            LIB_TITLE,
+        );
+    }
+}
+pub(crate) fn cat_command(id: u32) -> bool {
+    match id {
+        1300..=1303 => change_image((id & 1) as usize, id >= 1302),
+        1304 => tell(
+            w!(
+                "猫の写真を画像生成AIに渡し、次のように頼んでください。\n\n「写真の猫を右向きの全身イラストにしてください。背景は透明、正方形のPNGで、猫は1匹だけ。耳としっぽも入れてください。」\n\n保存したPNGを「猫の画像を変更」から選びます。1枚絵は同じ姿で移動します。足も動かすには、同梱の「猫の着せ替え」フォルダーの見本と依頼文を使えます。"
+            ),
+            w!("画像の作り方"),
+        ),
+        1310 | 1311 => prompt((id & 1) as usize, false),
+        SAVE..END => library_command(id, None),
+        GALLERY | 1471 => {
+            if let Some(choice) = gallery::open((id - GALLERY) as usize) {
+                if READY.get() != 0 {
+                    library_command(LOAD + choice.index as u32, Some(choice.snapshot))
+                }
+            }
+        }
+        _ => return false,
+    }
+    true
+}

@@ -1,5 +1,7 @@
 /source/build/
+/source/target/
 /source/dist/
 /source/node_modules/
 __pycache__/
 /mknkDesktopCats_v*_Windows_x64.zip
+/mknkDesktopCats_v*_Windows_x64_RustTools.zip

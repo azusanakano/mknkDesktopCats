@@ -1,0 +1,17 @@
+{
+  "art_source/icon/mknkDesktopCats.ico": "924b3012ba85973478b521555040d37798d2118dffe9b3ea737c954921bd7dc9",
+  "art_source/icon/mknkDesktopCats.png": "b60cf8b22b598f322f7f05522e823a858d5ba71176cd64a5e2040326b9a4c045",
+  "art_source/overlays/onyankopon_walk_fur.png": "a8ccf6ccc728f26c361544d096d7ac8f607d51daf7aefece37dcbb5144a8b0d5",
+  "art_source/reference/onyankopon_walk_sheet.jpg": "212a0fb69d8d926dbbc690d1a731e8a91266433d86be05c6c5a47cf8644dfb66",
+  "art_source/reference/yuri_walk_sheet.jpg": "9d989f4a5198569387e402bdc47518928fd62902f97861d848a4e32da4be4e75",
+  "art_source/rest/onyankopon_green.png": "781c359d466ae83fa1521149ec5c951e1ebe2314d39e3e9cd8f3a39a09b614a5",
+  "art_source/rest/yuri_green.png": "772171219af97671b62e5d0ae758aca1edf29dbce4e393db5bad31d79d482307",
+  "art_source/run/onyankopon_run_sheet.png": "50274abcf235ad99a72837a9fd71c31f24e2cb20206f2953af2c69847440fdbe",
+  "art_source/run/yuri_run_sheet.png": "13dc9cf3bbbd6fcf011489ba57f629ad52a70fad505021d36254b982b674d347",
+  "art_source/typing/onyankopon.png": "ad05ed78b5d736d6a9933bd235a0966b58c2fb5918514b5f0bdc1a07ddc7985c",
+  "art_source/typing/yuri.png": "c4624f9e3f29e3ec72c4039ec19f6d4b17431618a2003fec93da8f0fb3ba3df7",
+  "art_source/walk/onyankopon_cycle.png": "bc553324adbcf1962bdf869adfd8caae4b694f3ba98fd3a6fb92cda841586119",
+  "art_source/walk/onyankopon_f07.png": "f2431e17d2db5933e6bd555ae153072b4e69aaaa34fa1cae26d8324b043f07a8",
+  "art_source/walk/yuri_cycle.png": "313aa0977306bcc80f9c6f9256eebb6caf58346497e7b37819d40e975da3de37",
+  "build/assets/sprites.rle": "db01c157ec3118eea887034405e8a875cb0e4c0ec1d33dc8c10a23959cfbfa1e"
+}

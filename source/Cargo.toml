@@ -1,0 +1,32 @@
+[package]
+name = "cats-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+autotests = false
+
+[[bin]]
+name = "cats-tools"
+path = "tools/main.rs"
+
+[lib]
+name = "runtime"
+doctest = false
+path = "src/rust/lib.rs"
+
+[features]
+native = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+ab_glyph = "0.2"
+libloading = "0.8"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tempfile = "3"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(windows_app)'] }

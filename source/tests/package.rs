@@ -1,0 +1,365 @@
+use super::*;
+
+const VERSION: &str = "1.2.3";
+const ARCHIVE: &str = "mknkDesktopCats_v1.2.3_Windows_x64_RustTools.zip";
+
+// Keep these tests independent of the actual companion release outside source/.
+fn build_fixture(root: &Path) -> Result<PathBuf> {
+    assemble(root, VERSION, &sha(COMPANION))
+}
+
+fn fixture() -> Result<tempfile::TempDir> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for file in FILES.lines() {
+        write(root.join(file), file)?;
+    }
+    write(
+        root.join(COMPANION_LIST),
+        format!("{}  mknkKotaroChako.exe\r\n", sha(COMPANION)),
+    )?;
+    for file in ["VERSION.txt", "source/VERSION"] {
+        write(root.join(file), VERSION)?;
+    }
+    write(root.join("source/dist").join(EXE), EXE)?;
+    write(
+        root.join("preview/asset-report.json"),
+        json!({"version":VERSION}).to_string(),
+    )?;
+    write(
+        root.join("preview/walk-check.html"),
+        "<title>v1.2.3</title>",
+    )?;
+    let built = root.join("source/build/assets");
+    for name in FILES
+        .lines()
+        .filter(|p| p.starts_with("preview/") && (p.ends_with(".png") || p.ends_with(".json")))
+    {
+        let target = name.trim_start_matches("preview/").replace("_frames/", "/");
+        write(built.join(target), read(root.join(name))?)?;
+    }
+    for (cat, label) in [("yuri", "ゆりちゃん"), ("onyankopon", "オニャンコポン")] {
+        write(
+            root.join(format!("猫の着せ替え/歩く猫/{label}.png")),
+            read(root.join(format!("preview/{cat}_walk8.png")))?,
+        )?;
+        write(
+            built.join(format!("{cat}_all.png")),
+            read(root.join(format!("猫の着せ替え/全動作/{label}.png")))?,
+        )?;
+    }
+    for file in [
+        "sprites.rle",
+        "yuri_run_cycle.png",
+        "onyankopon_run_cycle.png",
+    ] {
+        write(built.join(file), file)?;
+    }
+    let sources = inputs(root, true)?;
+    let assets = asset_stamp(root)?;
+    preview_record(
+        root,
+        &sources,
+        &assets,
+        &read(root.join(VIEWER))?,
+        &read(root.join(VIDEO))?,
+    )?;
+    let report = json!({"premultipliedPixelsChecked":11198750, "generatedAssetsSha256":assets, "sourceSha256":sources, "result":"PASS","version":VERSION,"transformedRgbaMismatches":0,
+        "originalSourceBytesVerified":true,"versionInformation":{"productVersion":VERSION},"exeSha256":sha(EXE)});
+    record_validation(root, report.to_string().as_bytes())?;
+    Ok(temp)
+}
+
+#[test]
+fn repeatable_verified_release_excludes_private_files() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    for file in [
+        ".git/config",
+        ".env",
+        "old.zip",
+        "source/target/debug/private.exe",
+        "source/tools/private.rs",
+        "source/build/log.txt",
+        "preview/notes.txt",
+        "猫の着せ替え/内緒.png",
+    ] {
+        write(root.join(file), "private")?;
+    }
+    let first = read(build_fixture(root)?)?;
+    let output = build_fixture(root)?;
+    assert_eq!(sha(&first), sha(read(&output)?));
+    let mut archive = ZipArchive::new(fs::File::open(output)?)?;
+    let prefix = ARCHIVE.trim_end_matches(".zip");
+    let manifest = fs::read_to_string(root.join(MANIFEST))?;
+    let mut stored = String::new();
+    archive
+        .by_name(&format!("{prefix}/{MANIFEST}"))?
+        .read_to_string(&mut stored)?;
+    assert_eq!(manifest, stored);
+    assert_eq!(archive.len(), manifest.lines().count() + 1);
+    for line in manifest.lines() {
+        let (hash, name) = line.split_once("  ").unwrap();
+        let mut data = vec![];
+        archive
+            .by_name(&format!("{prefix}/{name}"))?
+            .read_to_end(&mut data)?;
+        assert_eq!(sha(&data), hash);
+        assert_ne!(data, b"private");
+        assert!(!name.starts_with("source/dist/") && !name.ends_with(".zip"));
+    }
+    for file in [
+        EXE,
+        "source/Cargo.lock",
+        "source/.cargo/config.toml",
+        "source/src/rust/desktop/gallery.rs",
+        "source/tests/native.rs",
+        "source/tools/main.rs",
+        "猫の着せ替え/AIに渡す文.txt",
+    ] {
+        assert!(manifest.contains(&format!("  {file}\n")));
+    }
+    assert_eq!(manifest.matches("/walk_frames/").count(), 16);
+    assert_eq!(manifest.matches("/rest_frames/").count(), 12);
+    Ok(())
+}
+
+#[test]
+fn invalid_inputs_preserve_last_release() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for file in [
+        "source/dist/mknkDesktopCats.exe",
+        EXE,
+        "source/VERSION",
+        "VERSION.txt",
+        "source/tests/validation-report.json",
+        "preview/asset-report.json",
+        "preview/walk-check.html",
+        "preview/rest_frames/yuri_sleep.png",
+        "source/tools/main.rs",
+    ] {
+        let path = root.join(file);
+        let original = read(&path)?;
+        if file.ends_with(".png") || file.ends_with(".rs") {
+            fs::remove_file(&path)?
+        } else {
+            write(&path, "stale")?
+        }
+        assert!(build_fixture(root).is_err(), "{file}");
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+        write(path, original)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_build_output_reports_path_and_keeps_previous_file() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir()?;
+    let output = dir.path().join("sprites.rle");
+    write(&output, b"previous")?;
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&output)?;
+    let error = write(&output, b"new").unwrap_err();
+    assert_eq!(read(&output)?, b"previous");
+    assert!(error.to_string().contains("sprites.rle"), "{error:#}");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    // Release the reader exactly at the first retry, without a timing race.
+    let mut staged = NamedTempFile::new_in(dir.path())?;
+    staged.write_all(b"new")?;
+    let mut lock = Some(reader);
+    persist_with(staged.into_temp_path(), &output, |_| drop(lock.take()))?;
+    assert!(lock.is_none());
+    assert_eq!(read(&output)?, b"new");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn stale_frames_templates_and_reports_are_rejected() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for file in [
+        "preview/walk_frames/yuri_walk_01.png",
+        "preview/rest_frames/onyankopon_sleep.png",
+        "preview/onyankopon_walk8.png",
+        "猫の着せ替え/全動作/ゆりちゃん.png",
+        "猫の着せ替え/歩く猫/オニャンコポン.png",
+        "preview/asset-report.json",
+        "preview/reference-import.json",
+        "preview/rest-import.json",
+    ] {
+        let path = root.join(file);
+        let original = read(&path)?;
+        write(&path, r#"{"version":"1.2.3","width":1}"#)?;
+        let err = build_fixture(root).unwrap_err().to_string();
+        assert!(err.contains(file), "{err}");
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+        write(path, original)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn blocked_manifest_preserves_archive() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "old archive")?;
+    fs::create_dir(root.join(MANIFEST))?;
+    assert!(build_fixture(root).is_err());
+    assert_eq!(read(root.join(ARCHIVE))?, b"old archive");
+    Ok(())
+}
+
+#[test]
+fn failed_zip_replacement_rolls_back_manifest() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let manifest = root.join(MANIFEST);
+    fs::create_dir(root.join(ARCHIVE))?;
+    assert!(build_fixture(root).is_err());
+    assert!(!manifest.exists());
+    write(&manifest, "old manifest\r\n")?;
+    assert!(build_fixture(root).is_err());
+    assert_eq!(read(manifest)?, b"old manifest\r\n");
+    Ok(())
+}
+
+#[test]
+fn stale_previews_and_inputs_cannot_replace_a_release() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for file in [
+        "preview/walk-preview.mp4",
+        "preview/walk-check.html",
+        "source/src/rust/desktop/library.rs",
+        "source/tests/core.rs",
+        "source/art_source/walk/yuri_cycle.png",
+    ] {
+        let path = root.join(file);
+        let original = read(&path)?;
+        // Same version label and existing filename, but a different payload.
+        write(&path, "<title>v1.2.3</title>stale")?;
+        assert!(build_fixture(root).is_err(), "accepted stale {file}");
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+        write(path, original)?;
+    }
+    build_fixture(root)?;
+    Ok(())
+}
+
+#[test]
+fn preview_and_check_must_use_the_same_run_atlas() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let atlas = root.join("source/build/assets/yuri_run_cycle.png");
+    let original = read(&atlas)?;
+    write(&atlas, "different run")?;
+    let changed = asset_stamp(root)?;
+    fs::write(atlas, original)?;
+    // Simulate previewing a second build, then restoring the checked files.
+    preview_record(
+        root,
+        &inputs(root, true)?,
+        &changed,
+        &read(root.join(VIEWER))?,
+        &read(root.join(VIDEO))?,
+    )?;
+    let err = build_fixture(root).unwrap_err().to_string();
+    assert!(err.contains("changed since preview"), "{err}");
+    assert!(!root.join(ARCHIVE).exists());
+    Ok(())
+}
+
+#[test]
+fn matching_but_unverified_assets_cannot_replace_a_release() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for (source, copy) in [
+        (
+            "walk/yuri_walk_08.png",
+            "preview/walk_frames/yuri_walk_08.png",
+        ),
+        ("rest-import.json", "preview/rest-import.json"),
+        (
+            "onyankopon_all.png",
+            "猫の着せ替え/全動作/オニャンコポン.png",
+        ),
+    ] {
+        let built = root.join("source/build/assets").join(source);
+        let path = root.join(copy);
+        let original = read(&built)?;
+        for p in [&built, &path] {
+            write(p, "unverified")?;
+        }
+        assert!(build_fixture(root).is_err(), "accepted unchecked {source}");
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+        for p in [&built, &path] {
+            write(p, &original)?;
+        }
+    }
+    build_fixture(root)?;
+    Ok(())
+}
+
+// A valid JSON file may retain "PASS", the version and the same EXE hash
+// even after edits to detailed results outside the old field checks.
+#[test]
+fn reject_edited_validation_details() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let mut report = json_file(root.join(REPORT))?;
+    report["premultipliedPixelsChecked"] = json!(0);
+    write(root.join(REPORT), report.to_string())?;
+    let err = build_fixture(root).expect_err("accepted edited validation details");
+    assert!(err.to_string().contains(REPORT), "{err}");
+    assert!(!root.join(ARCHIVE).exists());
+    Ok(())
+}
+
+#[test]
+fn reject_changed_companion_even_with_recomputed_checksums() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let exe = root.join(COMPANION);
+    let sums = root.join(COMPANION_LIST);
+    let original = read(&exe)?;
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for (binary, list) in [(true, false), (true, true), (false, true)] {
+        write(
+            &exe,
+            if binary {
+                b"changed"
+            } else {
+                original.as_slice()
+            },
+        )?;
+        if list {
+            write(&sums, format!("{}  mknkKotaroChako.exe\n", sha(b"changed")))?;
+        }
+        assert!(
+            build_fixture(root).is_err(),
+            "accepted companion change {binary} / {list}"
+        );
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+    }
+    Ok(())
+}

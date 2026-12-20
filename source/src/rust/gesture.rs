@@ -27,8 +27,7 @@ fn pulse(tick: i32, start: i32, rise: i32, hold: i32, fall: i32, peak: i32) -> i
 }
 
 // Holds share a repaint key. Zero selects the cached, unmodified frame.
-#[unsafe(no_mangle)]
-pub extern "C" fn gesture_pose(state: i32, elapsed: u32) -> i32 {
+pub fn gesture_pose(state: i32, elapsed: u32) -> i32 {
     let t = (elapsed % 256) as i32;
     let (kind, phase) = match state {
         SIT => (BLINK, pulse(t % 54, 12, 2, 1, 3, 8)),

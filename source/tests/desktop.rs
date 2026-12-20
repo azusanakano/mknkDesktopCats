@@ -1,0 +1,533 @@
+//! A single test owns the UI thread and all its callbacks.
+use super::*;
+use crate::behavior::*;
+use sha2::{Digest, Sha256};
+#[path = "api.rs"]
+mod api;
+#[path = "render.rs"]
+mod drawing;
+pub(super) use api::*;
+
+fn mouse(msg: u32, x: i32, y: i32) {
+    sim(|s| s.cursor = Point { x, y });
+    let m = PETS[0].get().motion;
+    let lp = u32::from((x - m.x) as u16) | (u32::from((y - m.y) as u16) << 16);
+    pet_proc(1, msg, 0, lp as isize);
+}
+
+fn interaction() {
+    SETTINGS.set(Settings {
+        size: 1,
+        speed: 1,
+        ..Settings::default()
+    });
+    HIDDEN.set(0);
+    MEETING.set(Meeting::default());
+    LAST.set(sim(|s| s.time));
+    for (i, p) in PETS.iter().enumerate() {
+        assert!(p.get().cache.is_null());
+        p.set(Pet {
+            id: i as i32,
+            visible: 1,
+            motion: Motion {
+                x: 100 + (i * 10) as i32,
+                y: 100,
+                base_y: 100,
+                direction: 1,
+                behavior: Behavior::new(i as u32 + 1, 120),
+                ..Motion::default()
+            },
+            ..Pet::default()
+        });
+    }
+}
+fn tick(dt: u64) {
+    sim(|s| s.time += dt);
+    update()
+}
+fn area() {
+    sim(|s| {
+        s.work = Rect {
+            left: -1920,
+            top: -200,
+            right: 1920,
+            bottom: 1080,
+        }
+    })
+}
+
+fn desktop_trace() {
+    use std::fmt::Write;
+    let mut events = String::new();
+    TRAY_ADDED.set(1);
+    CONTROLLER.set(2);
+    READY.set(1);
+    for base in [1100, 1120] {
+        for speed in 0..3 {
+            for state in 0..13 {
+                interaction();
+                command(1008 + speed);
+                command(base + state);
+                for i in 0..120 {
+                    sim(|s| s.time += i * 37 % 271);
+                    match i {
+                        3 | 8 => command(1003),
+                        10 | 28 => command(1002),
+                        30 => mouse(0x201, 100, 120),
+                        31 => mouse(0x200, -300, 310),
+                        32 => mouse(LEFT_UP, -330, 300),
+                        39 => mouse(DOUBLE, -300, 310),
+                        50 => command(1013),
+                        70 => {
+                            controller_proc(0, 0x7e, 0, 0);
+                        }
+                        _ => update(),
+                    }
+                    for pet in &PETS {
+                        let p = pet.get();
+                        let m = p.motion;
+                        let b = m.behavior;
+                        let g = m.gait;
+                        let s = SETTINGS.get();
+                        writeln!(
+                            events,
+                            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                            p.visible,
+                            p.dragging,
+                            m.x,
+                            m.y,
+                            m.base_y,
+                            m.direction,
+                            b.state,
+                            m.frame,
+                            b.remaining,
+                            b.elapsed,
+                            m.behavior_ms,
+                            g.phase,
+                            g.remainder,
+                            g.motion,
+                            g.slot,
+                            m.love_ticks,
+                            MEETING.get().cooldown,
+                            s.size,
+                            s.speed,
+                            s.paused
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(events.lines().count(), crate::traces::STATES);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(events)),
+        crate::traces::DESKTOP
+    );
+}
+#[test]
+fn single_threaded_windows_scenarios() {
+    area();
+    desktop_trace();
+    paths_settings_names();
+    input_and_clocks();
+    drawing::scenarios();
+}
+
+fn paths_settings_names() {
+    interaction();
+    for path in ["", "relative", r"C:relative", "/single", &"a".repeat(520)] {
+        sim(|s| s.appdata = path.into());
+        init_path();
+        assert!(PROFILE.get().empty())
+    }
+    assert_eq!(sim(|s| s.dirs), 0);
+    for dir in [r"\\server\share\profile", "d:/profiles", r"C:\Test"] {
+        sim(|s| s.appdata = dir.into());
+        init_path();
+        assert_eq!(
+            string(PROFILE.get().as_ptr()),
+            format!(r"{dir}\mknkDesktopCats\settings.ini")
+        );
+    }
+    assert_eq!(string(number(i32::MIN).as_ptr()), "-2147483648");
+    READY.set(0);
+    save_settings();
+    controller_proc(0, COMMAND, 1310, 0);
+    sim(|s| {
+        assert!(s.dialogs.is_empty());
+        s.work = Rect::default()
+    });
+    SETTINGS.edit(|s| s.positions[0] = Point { x: -120, y: 40 });
+    place();
+    save_settings();
+    assert_eq!(READY.get(), 0);
+    assert_eq!(sim(|s| s.writes), 0);
+    area();
+    place();
+    assert_eq!(PETS[0].get().motion.x, -120);
+    save_settings();
+    assert_eq!(sim(|s| s.writes), 11);
+    let saved = sim(|s| s.settings.clone());
+    assert_eq!(saved.len(), 11);
+    assert_eq!(saved["yuri-x"], b"-120");
+    PETS[0].edit(|p| p.visible = 0);
+    PETS[1].edit(|p| p.motion.base_y = 85);
+    for (kind, n) in [
+        ("temp", 1),
+        ("copy", 1),
+        ("key", 1),
+        ("key", 6),
+        ("key", 11),
+        ("move", 1),
+    ] {
+        fail(kind, n);
+        save_settings();
+        sim(|s| {
+            assert_eq!(s.settings, saved);
+            assert!(s.stage.is_none() && s.failure.is_none())
+        });
+    }
+    save_settings();
+    load_settings();
+    assert_eq!(
+        (SETTINGS.get().visible[0], SETTINGS.get().positions[1].y),
+        (0, 85)
+    );
+
+    TRAY_ADDED.set(0);
+    SMALL_ICON.set(0);
+    fail("notify", 1);
+    add_tray();
+    assert_eq!(TRAY_ADDED.get(), 0);
+    assert_eq!(sim(|s| s.notified.last().unwrap().1), 91);
+    SMALL_ICON.set(55);
+    retry_tray(4999);
+    assert_eq!(TRAY_ADDED.get(), 0);
+    retry_tray(1);
+    assert_eq!(TRAY_ADDED.get(), 1);
+    assert_eq!(sim(|s| s.notified.last().unwrap().1), 55);
+    for (i, p) in PETS.iter().enumerate() {
+        p.edit(|p| p.hwnd = i + 1)
+    }
+    assert_eq!(rename(0, wide!("　 こむぎ&麦　")), OK);
+    fail("notify", 1);
+    assert_eq!(rename(1, wide!("くろ🐾")), OK);
+    let n = sim(|s| s.notified.len());
+    retry_tray(4999);
+    assert_eq!(sim(|s| s.notified.len()), n);
+    retry_tray(1);
+    retry_tray(5000);
+    sim(|s| {
+        assert_eq!(s.titles, ["こむぎ&麦", "くろ🐾"]);
+        assert_eq!(s.notified.len(), n + 1);
+        assert_eq!(
+            s.notified.last().unwrap().2,
+            format!("こむぎ&麦 ＆ くろ🐾  v{}", env!("CATS_VERSION"))
+        );
+    });
+    assert_eq!(
+        string(label(0, false, wide!("の動作")).as_ptr()),
+        "こむぎ&&麦の動作"
+    );
+    assert_eq!(
+        string(label(1, true, wide!("…")).as_ptr()),
+        "2匹目（くろ🐾）…"
+    );
+    for name in &NAMES {
+        name.set(Name::default())
+    }
+    load_names();
+    assert_eq!(string(current(1).as_ptr()), "くろ🐾");
+    for kind in ["record", "move", "copy"] {
+        fail(kind, 1);
+        assert_eq!(rename(0, wide!("別の猫")), MISSING);
+        assert_eq!(string(current(0).as_ptr()), "こむぎ&麦");
+        assert!(sim(|s| s.stage.is_none()));
+    }
+    // A reader may release settings.ini between replacement attempts.
+    for (error, name) in [(5, "後から変更"), (32, "こむぎ&麦")] {
+        sim(|s| s.move_errors = vec![error; 2]);
+        let text: Vec<_> = name.encode_utf16().collect();
+        assert_eq!(rename(0, &text), OK, "temporary Windows error {error}");
+        assert_eq!(sim(|s| s.titles[0].clone()), name);
+        load_names();
+        assert_eq!(string(current(0).as_ptr()), name);
+    }
+    // A persistent lock must leave the previous name and other settings intact.
+    let before = sim(|s| s.settings.clone());
+    sim(|s| s.move_errors = vec![5; 32]);
+    assert_eq!(rename(0, wide!("未保存")), MISSING);
+    sim(|s| {
+        s.move_errors.clear();
+        assert_eq!(s.settings, before);
+        assert_eq!(s.titles[0], "こむぎ&麦");
+        assert!(s.stage.is_none());
+    });
+    assert_eq!(string(current(0).as_ptr()), "こむぎ&麦");
+    for invalid in [
+        &[0xd800, 0][..],
+        wide!("a\tb"),
+        wide!("1234567890123456789012345"),
+    ] {
+        assert!(rename(1, invalid) < 0)
+    }
+    assert_eq!(rename(1, wide!(" 　")), OK);
+    assert_eq!(string(current(1).as_ptr()), "オニャンコポン");
+    assert_eq!(rename(1, wide!("こむぎ&麦")), OK);
+    assert_eq!(
+        string(label(0, false, wide!("を表示")).as_ptr()),
+        "1匹目（こむぎ&&麦）を表示"
+    );
+    assert_eq!(
+        string(label(1, false, wide!("の動作")).as_ptr()),
+        "2匹目（こむぎ&&麦）の動作"
+    );
+    for i in 0..2 {
+        assert_eq!(rename(i, wide!("")), OK)
+    }
+    assert_eq!(string(current(0).as_ptr()), "ゆりちゃん");
+    let before = sim(|s| s.settings.clone());
+    assert!(!about(1199) && about(1200) && !about(1201));
+    sim(|s| {
+        assert_eq!(
+            *s.messages.last().unwrap(),
+            (
+                2,
+                format!(
+                    "ゆりちゃん ＆ オニャンコポン\nバージョン: {}\nWindows x64\n\nネコシステム社",
+                    env!("CATS_VERSION")
+                ),
+                "バージョン情報".into(),
+                1
+            )
+        );
+        assert_eq!(s.settings, before);
+    });
+    remove_tray();
+    assert_eq!(TRAY_ADDED.get(), 0);
+}
+
+fn input_and_clocks() {
+    interaction();
+    let [a, b] = &PETS;
+    let ma = || a.get().motion;
+    begin(a, SIT);
+    b.edit(|p| p.visible = 0);
+    POLL.set(0);
+    HIDDEN.set(1);
+    for _ in 0..3 {
+        tick(200)
+    }
+    assert_eq!((HIDDEN.get(), ma().behavior.elapsed), (0, 0));
+    tick(40);
+    SETTINGS.edit(|s| s.paused = 1);
+    tick(19);
+    SETTINGS.edit(|s| s.paused = 0);
+    tick(10);
+    assert_eq!(ma().behavior.elapsed, 1);
+    b.edit(|p| p.visible = 1);
+    begin(b, SLEEP);
+    a.edit(|p| p.dragging = 1);
+    tick(141);
+    a.edit(|p| p.dragging = 0);
+    tick(9);
+    assert_eq!(
+        (ma().behavior.elapsed, b.get().motion.behavior.elapsed),
+        (1, 3)
+    );
+    tick(41);
+    a.edit(|p| p.visible = 0);
+    tick(149);
+    a.edit(|p| p.visible = 1);
+    tick(1);
+    assert_eq!(ma().behavior.elapsed, 2);
+    for split in [false, true] {
+        interaction();
+        if split {
+            simulate(33);
+            simulate(50)
+        } else {
+            simulate(83)
+        }
+        assert_eq!(
+            (
+                ma().behavior.state,
+                ma().behavior_ms,
+                b.get().motion.behavior_ms
+            ),
+            (ALERT, 33, 33)
+        );
+        simulate(17);
+        assert_eq!(
+            (
+                ma().behavior.elapsed,
+                ma().love_ticks,
+                MEETING.get().cooldown
+            ),
+            (1, 63, 599)
+        );
+    }
+    for (i, base) in [1100u32, 1120].into_iter().enumerate() {
+        for state in WALK..=TYPE {
+            interaction();
+            let old = PETS[1 - i].get().motion.behavior;
+            assert!(dispatch(base + state as u32));
+            assert_ne!(actions(i, base), 0);
+            let motion = PETS[i].get().motion;
+            assert_eq!(
+                (motion.behavior.state, motion.frame),
+                (state, motion.behavior.frame(0))
+            );
+            assert_eq!(PETS[1 - i].get().motion.behavior.remaining, old.remaining);
+            assert!(MEETING.get().cooldown > 0);
+            sim(|s| {
+                assert_eq!(s.items.len(), 13);
+                for (j, (id, flags, text)) in s.items.iter().enumerate() {
+                    assert_eq!(*id, base as usize + j);
+                    assert!(!text.is_empty());
+                    assert_eq!(flags & 8 != 0, j == state as usize);
+                }
+            });
+        }
+        assert!(!dispatch(base + 13));
+    }
+    assert!(!dispatch(1003));
+    interaction();
+    b.edit(|p| p.visible = 0);
+    for (id, phase, distance) in [(1100, 66, 1), (1107, 132, 6)] {
+        interaction();
+        b.edit(|p| p.visible = 0);
+        command(id);
+        assert_eq!((ma().x, ma().gait.phase), (100, 0));
+        tick(33);
+        assert_eq!((ma().x, ma().gait.phase), (100 + distance, phase));
+    }
+    begin(a, SLEEP);
+    TIMER.set(0);
+    refresh_timer();
+    assert_eq!(TIMER.get(), 200);
+    let n = sim(|s| s.timers.len());
+    refresh_timer();
+    assert_eq!(sim(|s| s.timers.len()), n);
+    for (state, ms) in [
+        (SIT, 50),
+        (SLEEP, 200),
+        (ALERT, 200),
+        (STRETCH, 200),
+        (WALK, 33),
+        (JUMP, 33),
+        (BOW, 50),
+    ] {
+        begin(a, state);
+        refresh_timer();
+        assert_eq!(TIMER.get(), ms)
+    }
+    begin(a, RUN);
+    SETTINGS.edit(|s| s.speed = 2);
+    refresh_timer();
+    assert_eq!(TIMER.get(), 16);
+    for mode in 0..6 {
+        interaction();
+        begin(a, WALK);
+        match mode {
+            0 => SETTINGS.edit(|s| s.paused = 1),
+            1 => HIDDEN.set(1),
+            2 => a.edit(|p| p.dragging = 1),
+            3 => a.edit(|p| p.visible = 0),
+            4 => SETTINGS.edit(|s| s.through = 1),
+            _ => {}
+        }
+        b.edit(|p| p.visible = 0);
+        refresh_timer();
+        if mode < 4 {
+            assert_eq!(TIMER.get(), 200)
+        }
+        mouse(DOUBLE, 0, 0);
+        if mode == 5 {
+            assert_eq!((ma().behavior.state, ma().love_ticks), (JUMP, 90))
+        } else {
+            assert_eq!((ma().behavior.state, ma().love_ticks), (WALK, 0))
+        }
+    }
+    interaction();
+    mouse(0x201, 150, 150);
+    mouse(LEFT_UP, 150, 150);
+    assert_eq!((ma().behavior.state, ma().love_ticks), (PAW, 70));
+    interaction();
+    mouse(0x201, 150, 150);
+    mouse(0x200, -50, 153);
+    mouse(LEFT_UP, -50, 153);
+    assert_eq!(
+        (ma().x, ma().base_y, ma().love_ticks, a.get().dragging),
+        (-100, 103, 0, 0)
+    );
+    interaction();
+    mouse(0x201, 150, 150);
+    mouse(0x200, 153, 150);
+    mouse(LEFT_UP, 151, 151);
+    assert_eq!((ma().x, ma().y, ma().behavior.state), (101, 101, WALK));
+    interaction();
+    fail("capture", 1);
+    mouse(0x201, 150, 150);
+    assert_eq!(a.get().dragging, 0);
+    mouse(0x201, 150, 150);
+    fail("position", 1);
+    mouse(LEFT_UP, 150, 150);
+    assert_eq!((a.get().dragging, ma().love_ticks), (0, 0));
+    for reason in [CANCEL, LOST_CAPTURE, LEFT_UP] {
+        interaction();
+        begin(a, SIT);
+        mouse(0x201, 150, 150);
+        let before = sim(|s| s.writes);
+        if reason == LOST_CAPTURE {
+            sim(|s| s.captured = 0)
+        }
+        mouse(reason, 150, 150);
+        assert_eq!(sim(|s| s.writes), before + 11);
+        assert_eq!(a.get().dragging, 0);
+        assert_eq!(ma().love_ticks, if reason == LEFT_UP { 70 } else { 0 })
+    }
+    interaction();
+    a.edit(|p| {
+        p.motion.x = -1600;
+        p.motion.base_y = 900;
+        p.motion.direction = -1;
+    });
+    b.edit(|p| {
+        p.motion.x = 1400;
+        p.motion.base_y = 900;
+        p.visible = 0;
+    });
+    begin(a, JUMP);
+    a.edit(|p| p.motion.behavior.elapsed = 20);
+    sim(|s| {
+        s.work = Rect {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        }
+    });
+    controller_proc(0, 0x1a, 0, 0);
+    assert_eq!(ma().x, -1600);
+    controller_proc(0, 0x7e, 0, 0);
+    assert_eq!((ma().x, ma().base_y, ma().y), (0, 536, 462));
+    assert_eq!((b.get().motion.x, b.get().visible), (1056, 0));
+    b.edit(|p| p.dragging = 1);
+    sim(|s| {
+        s.work = Rect {
+            left: -600,
+            top: 0,
+            right: 0,
+            bottom: 600,
+        }
+    });
+    controller_proc(0, 0x1a, 0x2f, 0);
+    assert_eq!((ma().x, b.get().motion.x), (-224, 1056));
+    sim(|s| s.work = Rect::default());
+    assert!(!reset());
+    assert_eq!(ma().x, -224);
+    area();
+    interaction();
+}
