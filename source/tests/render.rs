@@ -128,7 +128,7 @@ fn stationary(p: &Window) {
         for _ in 0..m.behavior.remaining - 1 {
             let last = p.get().pose;
             let old = uploads().0;
-            simulate(50);
+            simulate(50, false);
             walk(p, 50);
             render(p);
             let next = p.get();
@@ -153,7 +153,7 @@ fn stationary(p: &Window) {
                 1 => p.edit(|p| p.visible = 0),
                 _ => SETTINGS.edit(|s| s.paused = 1),
             }
-            simulate(200);
+            simulate(200, false);
             walk(p, 200);
             render(p);
             assert_eq!(
@@ -167,7 +167,7 @@ fn stationary(p: &Window) {
             });
             SETTINGS.edit(|s| s.paused = 0);
         }
-        simulate(50);
+        simulate(50, false);
         if state == SLEEP {
             assert_eq!(p.get().motion.behavior.state, STRETCH)
         }
@@ -311,6 +311,43 @@ fn gallery_and_png() {
     assert_eq!(string(LIBRARY[4].get().name.as_ptr()), "雪&あめ🐾");
     assert_eq!(SETTINGS.get().paused, 1);
 }
+fn cpu_gestures() {
+    // The gallery scenario left a built-in cat and a full custom sheet.
+    let [a, b] = &PETS;
+    assert_eq!(IMAGES.each_ref().map(|i| i.get().count), [0, 31]);
+    SETTINGS.edit(|s| s.paused = 0);
+    assert!(reset());
+    for pet in &PETS {
+        pet.edit(|p| p.motion.begin(WALK, motion::Control::Automatic));
+    }
+    sim(|s| s.cpu_times = Some([0; 3]));
+    tick(1000);
+    cpu_second(90);
+    cpu_second(90);
+    let resting = picture(a);
+    tick(150);
+    for pet in &PETS {
+        assert_eq!(
+            (pet.get().frame, pet.get().pose),
+            (14, gesture::gesture_pose(TYPE, 3))
+        );
+    }
+    assert_ne!(a.get().pose, 0);
+    assert!(picture(a) != resting);
+    for n in [8, 1, 31] {
+        sim(|s| s.image_count = n);
+        assert_eq!(set_image(1, w!("cat.png")), OK);
+        tick(50);
+        assert_eq!(
+            b.get().motion.behavior.state,
+            if n == 31 { TYPE } else { WALK }
+        );
+        assert_eq!(a.get().motion.behavior.state, TYPE);
+    }
+    sim(|s| s.cpu_times = None);
+    tick(1000);
+}
+
 pub(super) fn scenarios() {
     interaction();
     let bundle = std::fs::read("build/assets/sprites.rle").unwrap();
@@ -382,6 +419,7 @@ pub(super) fn scenarios() {
         assert_eq!(sim(|s| s.captured), 0);
     }
     gallery_and_png();
+    cpu_gestures();
     PETS.iter().for_each(destroy_surface);
     free_sprites();
     sim(|s| {

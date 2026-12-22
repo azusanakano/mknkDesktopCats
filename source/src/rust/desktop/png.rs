@@ -269,10 +269,16 @@ fn read(heap: Handle, file: W) -> Result<(Block, usize), i32> {
 }
 
 pub(super) fn open(file: W) -> Result<Decoded, i32> {
-    load(file, null(), null(), None)
+    load(file, null(), null(), None, || true)
 }
 
-pub(super) fn load(file: W, dir: W, dest: W, expected: Option<SheetId>) -> Result<Decoded, i32> {
+pub(super) fn load(
+    file: W,
+    dir: W,
+    dest: W,
+    expected: Option<SheetId>,
+    commit_selector: impl FnOnce() -> bool,
+) -> Result<Decoded, i32> {
     let heap = HEAP.get();
     #[cfg(all(test, not(all(windows, feature = "native"))))]
     if let Some(result) = mock::image(heap, file, dir, dest) {
@@ -281,6 +287,9 @@ pub(super) fn load(file: W, dir: W, dest: W, expected: Option<SheetId>) -> Resul
         let bytes =
             unsafe { core::slice::from_raw_parts(pixels.ptr, count as usize * FRAME_BYTES) };
         let id = SheetId::checked(SIDE as u32, SIDE as u32 * count as u32, bytes, expected)?;
+        if !dest.is_null() && !commit_selector() {
+            return Err(SAVE_ERROR);
+        }
         return Ok(Decoded { count, pixels, id });
     }
     let (raw, len) = read(heap, file)?;
@@ -289,18 +298,17 @@ pub(super) fn load(file: W, dir: W, dest: W, expected: Option<SheetId>) -> Resul
         unsafe { core::slice::from_raw_parts(raw.ptr, len) },
         expected,
     )?;
-    if !dest.is_null()
-        && !stage(dir, w!("cat"), dest, |temp| unsafe {
-            let handle = CreateFileW(temp, 0x40000000, 0, 0, 3, 0, 0);
-            if handle == usize::MAX {
-                return false;
-            }
-            let mut written = 0;
-            let ok = WriteFile(handle, raw.ptr, len as u32, &mut written, 0) != 0
-                && written == len as u32;
-            CloseHandle(handle) != 0 && ok
-        })
-    {
+    let write = |temp| unsafe {
+        let handle = CreateFileW(temp, 0x40000000, 0, 0, 3, 0, 0);
+        if handle == usize::MAX {
+            return false;
+        }
+        let mut written = 0;
+        let ok =
+            WriteFile(handle, raw.ptr, len as u32, &mut written, 0) != 0 && written == len as u32;
+        CloseHandle(handle) != 0 && ok
+    };
+    if !dest.is_null() && !stage_image(dir, dest, write, commit_selector) {
         return Err(SAVE_ERROR);
     }
     Ok(decoded)

@@ -44,6 +44,43 @@ fn menu() {
 fn pixels(block: &Block, count: usize) -> &[u8] {
     unsafe { std::slice::from_raw_parts(block.ptr, count * FRAME_BYTES) }
 }
+
+fn blocked_png_restore(dir: &std::path::Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let original = dir.join("existing.png");
+    let input = "build/assets/yuri_walk8.png";
+    fs::copy(input, &original).unwrap();
+    let mut reader = None;
+    let result = png::load(
+        w!("build\\assets\\onyankopon_walk8.png"),
+        DIRECTORY.get().as_ptr(),
+        path(&original).as_ptr(),
+        None,
+        || {
+            // Simulate another program opening the new PNG before the INI fails.
+            reader = Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(3)
+                    .open(&original)
+                    .unwrap(),
+            );
+            false
+        },
+    );
+    assert_eq!(result.err(), Some(SAVE_ERROR));
+    drop(reader);
+    let backups: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("tmp")))
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(&backups[0]).unwrap(), fs::read(input).unwrap());
+    fs::remove_file(&backups[0]).unwrap();
+    fs::remove_file(original).unwrap();
+}
+
 fn codec(dir: &std::path::Path) {
     let blob = fs::read("build/assets/sprites.rle").unwrap();
     let mut expected = vec![0; COUNT * FRAME_BYTES];
@@ -55,7 +92,7 @@ fn codec(dir: &std::path::Path) {
     fs::write(&saved, []).unwrap();
     let path = path(&saved);
     let open = |src, folder, dest| {
-        png::load(src, folder, dest, None).map(|image| (image.count, image.pixels))
+        png::load(src, folder, dest, None, || true).map(|image| (image.count, image.pixels))
     };
     assert_eq!(open(path.as_ptr(), null(), null()).err(), Some(READ_ERROR));
     for (i, file) in [
@@ -199,6 +236,42 @@ fn locked_start(dir: &std::path::Path) {
     assert_eq!(name(0), "麦&空🐾");
 }
 
+// A damaged selector cannot tell us which PNG was in use. If the INI
+// replacement fails, both the old image and the damaged record must survive.
+fn failed_slot_recovery(dir: &std::path::Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let settings = dir.join("settings.ini");
+    let saved = dir.join("saved-cat3-b.png");
+    let other = dir.join("saved-cat3.png");
+    fs::copy("build/assets/yuri_walk8.png", &saved).unwrap();
+    ini(w!("saved-cats"), w!("3"), w!("broken"));
+    load_library();
+    assert_eq!(select(0, 2, None), READ_ERROR);
+    let before = fs::read(&settings).unwrap();
+    let original = fs::read(&saved).unwrap();
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&settings)
+        .unwrap();
+    assert_eq!(save_slot(2, 1), SAVE_ERROR);
+    drop(reader);
+    assert_eq!(fs::read(&settings).unwrap(), before);
+    assert!(
+        fs::read(&saved).is_ok_and(|bytes| bytes == original),
+        "lost the previous PNG"
+    );
+    assert!(!other.exists());
+    assert_eq!(select(0, 2, None), READ_ERROR);
+    assert_eq!(save_slot(2, 1), OK);
+    restart();
+    assert_eq!(
+        fs::read(&saved).unwrap(),
+        fs::read("build/assets/rest/onyankopon_sit.png").unwrap()
+    );
+    assert_eq!(delete(2), OK);
+}
+
 fn restart() {
     free_sprites();
     assert_eq!(load_profile(), Ok([OK, OK]));
@@ -233,6 +306,7 @@ fn windows_png_library_migration_and_recovery() {
     assert_eq!(load_profile(), Ok([OK, OK]));
     assert!(!settings.exists());
     codec(dir);
+    blocked_png_restore(dir);
     ini(w!("other"), w!("keep"), w!("42"));
     load_settings();
     let s = SETTINGS.get();
@@ -279,6 +353,7 @@ fn windows_png_library_migration_and_recovery() {
         OK
     );
     assert_eq!(rename(1, wide!("ミケ")), OK);
+    failed_slot_recovery(dir);
     assert_eq!(save_slot(1, 1), OK);
     restart();
     menu();

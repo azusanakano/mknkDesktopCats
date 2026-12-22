@@ -77,6 +77,11 @@ pub(super) fn free_sprites() {
 }
 
 impl Image {
+    pub(super) fn has_gestures(self) -> bool {
+        // Only the full template has anchors for the face, eyes and keyboard.
+        matches!(self.count, 0 | 31)
+    }
+
     fn frames(self) -> usize {
         if self.count == 0 {
             BASE + RUN
@@ -254,11 +259,10 @@ pub(super) fn render(pet: &Window) {
     } else {
         m.frame.clamp(0, BASE as i32 - 1) as usize
     });
-    // Only the full template has anchors for the face, eyes and keyboard.
-    let pose = if matches!(image.count, 1 | 8) {
-        0
-    } else {
+    let pose = if image.has_gestures() {
         gesture::gesture_pose(state, m.behavior.elapsed)
+    } else {
+        0
     };
     let hearts = i32::from(m.love_ticks > 0);
     let dest = Point { x: m.x, y: m.y };

@@ -178,18 +178,25 @@ pub(super) fn active(p: &Pet) -> bool {
     p.visible != 0 && p.dragging == 0 && SETTINGS.get().paused == 0 && HIDDEN.get() == 0
 }
 pub(super) fn begin(pet: &Window, state: i32) {
-    pet.edit(|p| motion::motion_begin(&mut p.motion, state))
+    pet.edit(|p| p.motion.begin(state, motion::Control::User))
 }
-pub(super) fn simulate(elapsed: u32) {
+pub(super) fn simulate(elapsed: u32, high: bool) {
     let [mut a, mut b] = PETS.each_ref().map(Local::get);
-    let flags = (active(&a), active(&b));
+    let activity = [&a, &b].map(|pet| {
+        if !active(pet) {
+            motion::Activity::Frozen
+        } else if high && IMAGES[pet.id as usize].get().has_gestures() {
+            motion::Activity::HighCpu
+        } else {
+            motion::Activity::Normal
+        }
+    });
     MEETING.edit(|clock| {
         motion::motion_simulate(
             &mut a.motion,
             &mut b.motion,
             clock,
-            flags.0,
-            flags.1,
+            activity,
             size(),
             elapsed,
         )
@@ -238,7 +245,7 @@ pub(super) fn update() {
     let now = unsafe { GetTickCount64() };
     let elapsed = now.wrapping_sub(LAST.0.replace(now)).min(250) as u32;
     retry_tray(elapsed);
-    simulate(elapsed);
+    simulate(elapsed, cpu::high(now));
     for p in &PETS {
         walk(p, elapsed)
     }

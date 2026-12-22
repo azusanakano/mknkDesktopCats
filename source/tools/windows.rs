@@ -3,7 +3,7 @@ use super::*;
 const DLLS: &[(&str, &str)] = &[
     (
         "kernel32",
-        "ExitProcess GetModuleHandleW GetTickCount64 GetLastError Sleep CreateMutexW CloseHandle
+        "ExitProcess GetModuleHandleW GetTickCount64 GetSystemTimes GetLastError Sleep CreateMutexW CloseHandle
         GetProcessHeap HeapAlloc HeapFree GetEnvironmentVariableW CreateDirectoryW
         GetModuleFileNameW GetPrivateProfileIntW GetPrivateProfileStringW
         WritePrivateProfileStringW GetPrivateProfileStructW WritePrivateProfileStructW

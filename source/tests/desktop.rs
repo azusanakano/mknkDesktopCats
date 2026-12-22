@@ -131,7 +131,109 @@ fn single_threaded_windows_scenarios() {
     desktop_trace();
     paths_settings_names();
     input_and_clocks();
+    cpu_typing();
     drawing::scenarios();
+}
+
+fn cpu_second(usage: u64) {
+    sim(|s| {
+        let [idle, kernel, user] = s.cpu_times.as_mut().unwrap();
+        *idle += 100 - usage;
+        *kernel += 100 - usage / 2;
+        *user += usage / 2;
+    });
+    for _ in 0..20 {
+        tick(50);
+    }
+}
+
+fn cpu_typing() {
+    interaction();
+    let [a, b] = &PETS;
+    b.edit(|p| p.motion.x = 900);
+    let states = || PETS.each_ref().map(|p| p.get().motion.behavior.state);
+    sim(|s| s.cpu_times = Some([50, 100, 200]));
+    tick(1000); // Baseline, regardless of the previous test's polling deadline.
+    let reads = sim(|s| s.cpu_reads);
+    cpu_second(99);
+    cpu_second(79);
+    cpu_second(80);
+    assert_eq!(states(), [WALK, WALK]);
+    cpu_second(80);
+    assert_eq!(states(), [TYPE, TYPE]);
+    assert_eq!(sim(|s| s.cpu_reads), reads + 4);
+    assert_eq!(TIMER.get(), 50);
+    let start = a.get().motion;
+    for _ in 0..6 {
+        cpu_second(70);
+        let m = a.get().motion;
+        assert_eq!(
+            (m.behavior.state, m.frame, m.x, m.y),
+            (TYPE, 14, start.x, start.y)
+        );
+    }
+    assert_eq!(a.get().motion.behavior.elapsed, 24);
+    command(1101); // Explicit sit wins until its last tick.
+    cpu_second(95);
+    assert_eq!(states(), [SIT, TYPE]);
+    mouse(DOUBLE, 0, 0);
+    cpu_second(95);
+    assert_eq!(states(), [JUMP, TYPE]);
+    assert!(a.get().motion.y < a.get().motion.base_y);
+    // Seed 2 draws a second jump. A busy CPU should take over at landing,
+    // while an automatic typing gesture on the other cat keeps its beat.
+    a.edit(|p| p.motion.behavior.random = 2);
+    let mut normal = a.get().motion.behavior;
+    for _ in 0..normal.remaining {
+        normal.tick();
+    }
+    assert_eq!(normal.state, JUMP);
+    for _ in 1..JUMP_TICKS / 2 {
+        tick(TICK.into());
+        assert_eq!(states(), [JUMP, TYPE]);
+    }
+    b.edit(|p| {
+        p.motion.begin(TYPE, motion::Control::Automatic);
+        p.motion.behavior.elapsed = 2;
+        p.motion.behavior.remaining -= 2;
+    });
+    sim(|s| s.cpu_times.as_mut().unwrap()[2] += 100);
+    tick(TICK.into());
+    assert_eq!(
+        (
+            states(),
+            a.get().motion.behavior.random,
+            b.get().motion.behavior.elapsed
+        ),
+        ([TYPE, TYPE], 2, 3)
+    );
+    assert_eq!(a.get().motion.y, a.get().motion.base_y);
+    command(1003);
+    let frozen = b.get().motion.behavior.elapsed;
+    cpu_second(95);
+    assert_eq!(b.get().motion.behavior.elapsed, frozen);
+    command(1003);
+    cpu_second(60);
+    cpu_second(61);
+    cpu_second(60);
+    assert_eq!(states(), [TYPE, TYPE]);
+    command(1112); // A manually selected typing action can outlast the load.
+    cpu_second(60);
+    assert_eq!(states(), [TYPE, WALK]);
+
+    interaction();
+    b.edit(|p| p.visible = 0);
+    a.edit(|p| p.dragging = 1);
+    cpu_second(100);
+    cpu_second(100);
+    assert_eq!(states(), [WALK, WALK]);
+    a.edit(|p| p.dragging = 0);
+    tick(50);
+    assert_eq!(states(), [TYPE, WALK]);
+    sim(|s| s.cpu_times = None);
+    tick(1000);
+    assert_eq!(states(), [WALK, WALK]);
+    interaction();
 }
 
 fn paths_settings_names() {
@@ -345,10 +447,10 @@ fn input_and_clocks() {
     for split in [false, true] {
         interaction();
         if split {
-            simulate(33);
-            simulate(50)
+            simulate(33, false);
+            simulate(50, false)
         } else {
-            simulate(83)
+            simulate(83, false)
         }
         assert_eq!(
             (
@@ -358,7 +460,7 @@ fn input_and_clocks() {
             ),
             (ALERT, 33, 33)
         );
-        simulate(17);
+        simulate(17, false);
         assert_eq!(
             (
                 ma().behavior.elapsed,

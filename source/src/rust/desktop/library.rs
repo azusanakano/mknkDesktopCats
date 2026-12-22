@@ -252,23 +252,33 @@ fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Sna
         None => None,
     };
     let old = target.previous();
-    let mut source = Source { origin, file: 0 };
+    let file = match (input.is_null(), old) {
+        (true, _) => 0,
+        (false, 2) => 1,
+        (false, _) => 2,
+    };
+    let source = Source { origin, file };
+    let record = Saved { name, source };
+    let commit_selector = || commit(|path| target.write(path, &record));
     let decoded = if input.is_null() {
+        if !commit_selector() {
+            return SAVE_ERROR;
+        }
         None
     } else {
-        source.file = if old == 2 { 1 } else { 2 };
-        let dest = target.path(source.file);
-        match png::load(input, DIRECTORY.get().as_ptr(), dest.as_ptr(), expected_id) {
+        let dest = target.path(file);
+        match png::load(
+            input,
+            DIRECTORY.get().as_ptr(),
+            dest.as_ptr(),
+            expected_id,
+            commit_selector,
+        ) {
             Ok(image) => Some(image),
             Err(MISSING) => return READ_ERROR,
             Err(status) => return status,
         }
     };
-    let record = Saved { name, source };
-    if !commit(|path| target.write(path, &record)) {
-        target.discard(source.file);
-        return SAVE_ERROR;
-    }
     target.discard(old);
     match target {
         Target::Slot(i) => LIBRARY[i].set(record),

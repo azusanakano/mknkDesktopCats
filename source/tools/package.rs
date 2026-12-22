@@ -156,38 +156,30 @@ pub fn record_build(before: &str) -> Result<()> {
         json!({"inputs":before, "exe":exe, "assets":assets}).to_string(),
     )
 }
-fn built_assets(record: &Value) -> Result<String> {
-    let actual = asset_stamp(Path::new(".."))?;
+pub fn verify_build(root: &Path) -> Result<(Vec<u8>, String)> {
+    let source = root.join("source");
+    let record = json_file(source.join(COMPILED)).context("run build before check or preview")?;
+    let exe = read(source.join("dist").join(EXE))?;
+    ensure!(
+        record["inputs"] == inputs(root, false)? && record["exe"] == sha(&exe),
+        "source or EXE changed since compilation, run build again"
+    );
+    let actual = asset_stamp(root)?;
     ensure!(
         record["assets"] == actual,
         "generated assets changed, run build again"
     );
-    Ok(actual)
-}
-pub fn verify_build(exe: &[u8]) -> Result<String> {
-    let record = json_file(COMPILED).context("run build before check")?;
-    ensure!(
-        record["inputs"] == inputs(Path::new(".."), false)? && record["exe"] == sha(exe),
-        "source or EXE changed since compilation, run build again"
-    );
-    built_assets(&record)
+    Ok((exe, actual))
 }
 
-fn preview_record(
-    root: &Path,
-    sources: &str,
-    assets: &str,
-    html: &[u8],
-    video: &[u8],
-) -> Result<()> {
-    let record = json!({"inputs":sources, "assets":assets, "html":sha(html), "video":sha(video)});
-    write(root.join(PREVIEW_RECORD), record.to_string())
+fn preview_record(sources: &str, assets: &str, html: &[u8], video: &[u8]) -> String {
+    json!({"inputs":sources, "assets":assets, "html":sha(html), "video":sha(video)}).to_string()
 }
 
 pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
     let root = Path::new("..");
     let sources = inputs(root, true)?;
-    let assets = built_assets(&json_file(COMPILED).context("run build before preview")?)?;
+    let (_, assets) = verify_build(root)?;
     // Keep the last working HTML and video if either renderer fails.
     let staging = tempfile::tempdir_in("build")?;
     let html = staging.path().join("walk-check.html");
@@ -203,25 +195,39 @@ pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
         asset_stamp(root)? == assets,
         "assets changed during preview generation"
     );
-    for (name, source) in copies() {
-        if name.starts_with("preview/") {
-            let path = root.join(name);
-            let bytes = read(Path::new(assets::ASSETS).join(source))?;
-            if fs::read(&path).ok().as_ref() != Some(&bytes) {
-                write(path, bytes)?;
-            }
-        }
-    }
-    write(root.join(VIEWER), &html)?;
-    write(root.join(VIDEO), &video)?;
-    preview_record(root, &sources, &assets, &html, &video)?;
+    publish_preview(root, &sources, &assets, &html, &video)?;
     println!("{}", root.join(VIDEO).display());
     Ok(())
 }
 
+fn publish_preview(
+    root: &Path,
+    sources: &str,
+    assets: &str,
+    html: &[u8],
+    video: &[u8],
+) -> Result<()> {
+    let built = root.join("source").join(assets::ASSETS);
+    update_together(|files| {
+        for (name, source) in copies() {
+            if name.starts_with("preview/") {
+                files.write(root.join(name), read(built.join(source))?)?;
+            }
+        }
+        files.write(root.join(VIEWER), html)?;
+        files.write(root.join(VIDEO), video)?;
+        files.write(
+            root.join(PREVIEW_RECORD),
+            preview_record(sources, assets, html, video),
+        )
+    })
+}
+
 pub fn record_validation(root: &Path, bytes: &[u8]) -> Result<()> {
-    write(root.join(REFERENCE), bytes)?;
-    write(root.join(REPORT), bytes)
+    update_together(|files| {
+        files.write(root.join(REFERENCE), bytes)?;
+        files.write(root.join(REPORT), bytes)
+    })
 }
 
 fn validate(root: &Path, v: &str, reference: &[u8]) -> Result<Value> {
@@ -289,25 +295,55 @@ fn check_archive(file: &Path, prefix: &str, entries: &BTreeMap<&str, String>) ->
     Ok(())
 }
 
-fn publish(tmp: NamedTempFile, output: &Path, manifest: &Path, bytes: &str) -> Result<()> {
-    let old = match fs::symlink_metadata(manifest) {
-        Ok(m) => {
-            ensure!(m.is_file(), "expected regular {MANIFEST}");
-            Some(read(manifest)?)
+// Each replacement is atomic. Keep the old contents of just the files
+// changed by this run so a later failure can undo earlier replacements.
+#[derive(Default)]
+struct Updates {
+    originals: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Updates {
+    fn write(&mut self, path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> Result<()> {
+        let path = path.as_ref();
+        let old = match fs::symlink_metadata(path) {
+            Ok(m) => {
+                ensure!(m.is_file(), "expected regular file {}", path.display());
+                Some(read(path)?)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("inspect {}", path.display())),
+        };
+        if old.as_deref() != Some(bytes.as_ref()) {
+            write(path, bytes)?;
+            self.originals.push((path.to_owned(), old));
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
-    write(manifest, bytes)?;
-    let (_file, path) = tmp.into_parts();
-    if let Err(e) = persist(path, output) {
-        match old {
-            Some(data) => write(manifest, data)?,
-            None => fs::remove_file(manifest)?,
-        }
-        return Err(e);
+        Ok(())
     }
-    Ok(())
+}
+
+fn update_together(update: impl FnOnce(&mut Updates) -> Result<()>) -> Result<()> {
+    let mut files = Updates::default();
+    let Err(mut error) = update(&mut files) else {
+        return Ok(());
+    };
+    for (path, old) in files.originals.into_iter().rev() {
+        let result = match old {
+            Some(data) => write(&path, data),
+            None => fs::remove_file(&path).map_err(anyhow::Error::from),
+        };
+        if let Err(failure) = result {
+            error = error.context(format!("could not restore {}: {failure:#}", path.display()));
+        }
+    }
+    Err(error)
+}
+
+fn publish(tmp: NamedTempFile, output: &Path, manifest: &Path, bytes: &str) -> Result<()> {
+    update_together(|files| {
+        files.write(manifest, bytes)?;
+        let (_file, path) = tmp.into_parts();
+        persist(path, output)
+    })
 }
 
 pub fn build(root: &Path, v: &str) -> Result<PathBuf> {

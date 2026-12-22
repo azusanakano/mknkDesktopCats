@@ -93,8 +93,7 @@ mod windows;
 
 fn check(v: &str) -> Result<()> {
     let sources = package::inputs(Path::new(".."), true)?;
-    let exe = read("dist/mknkDesktopCats.exe")?;
-    let assets = package::verify_build(&exe)?;
+    let (exe, assets) = package::verify_build(Path::new(".."))?;
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let tests = |args: &[&str]| {
         run(Command::new(&cargo)

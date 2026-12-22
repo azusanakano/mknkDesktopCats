@@ -1,8 +1,25 @@
 //! No Windows handles or callbacks cross into the simulation.
-use crate::behavior::{ALERT, Behavior, RUN, TICK};
+use crate::behavior::{ALERT, Behavior, JUMP, RUN, TICK, TYPE, WALK};
 use crate::gait::{Gait, reference_advance, reference_step_pixels, run_advance, uses_run_gait};
 
 const RUN_STRIDE: u32 = 144;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Control {
+    #[default]
+    Automatic,
+    User,
+    Cpu,
+}
+
+// Input for this update only. A frozen cat keeps its clocks and its owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Frozen,
+    Normal,
+    HighCpu,
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Motion {
@@ -11,6 +28,7 @@ pub struct Motion {
     pub base_y: i32,
     pub direction: i32,
     pub behavior: Behavior,
+    pub control: Control,
     pub behavior_ms: u32,
     pub fresh: i32,
     pub frame: i32,
@@ -37,25 +55,51 @@ const _: () = {
     assert!(size_of::<Bounds>() == 16);
 };
 
-pub fn motion_begin(p: &mut Motion, state: i32) {
-    p.behavior.begin(state);
-    p.behavior_ms = 0;
-    p.frame = p.behavior.frame(p.gait.slot);
-    p.y = p.base_y;
-    p.fresh = 1;
-}
-
 impl Motion {
-    fn advance(&mut self, elapsed: u32, size: i32) {
+    pub fn begin(&mut self, state: i32, control: Control) {
+        self.behavior.begin(state);
+        self.control = control;
+        self.behavior_ms = 0;
+        self.frame = self.behavior.frame(self.gait.slot);
+        self.y = self.base_y;
+        self.fresh = 1;
+    }
+
+    fn respond_to_cpu(&mut self, activity: Activity) {
+        match (self.control, activity) {
+            (Control::Automatic, Activity::HighCpu) => match self.behavior.state {
+                JUMP => {} // Finish the current jump before typing.
+                TYPE => self.control = Control::Cpu,
+                _ => self.begin(TYPE, Control::Cpu),
+            },
+            (Control::Cpu, Activity::Normal) => self.begin(WALK, Control::Automatic),
+            _ => {}
+        }
+    }
+
+    fn advance(&mut self, elapsed: u32, size: i32, activity: Activity) {
+        if activity == Activity::Frozen {
+            return;
+        }
         self.behavior_ms += elapsed;
         while self.behavior_ms >= TICK {
             self.behavior_ms -= TICK;
             if self.love_ticks > 0 {
                 self.love_ticks -= 1;
             }
-            self.behavior.tick();
-            if self.behavior.elapsed == 0 {
-                self.fresh = 1;
+            if self.behavior.remaining == 1
+                && (activity == Activity::HighCpu || self.control == Control::Cpu)
+            {
+                // Take over at the exact boundary, before a random jump can
+                // start. Keep any partial tick from this timer callback.
+                self.behavior.begin(TYPE);
+                self.control = Control::Cpu;
+            } else {
+                self.behavior.tick();
+                if self.behavior.elapsed == 0 {
+                    self.control = Control::Automatic;
+                    self.fresh = 1;
+                }
             }
             self.frame = self.behavior.frame(self.gait.slot);
             self.y = self.base_y.saturating_sub(self.behavior.jump_offset(size));
@@ -81,7 +125,7 @@ impl Meeting {
         a.direction = if a.x < b.x { 1 } else { -1 };
         b.direction = -a.direction;
         for p in [a, b] {
-            motion_begin(p, ALERT);
+            p.begin(ALERT, Control::Automatic);
             p.love_ticks = 64;
         }
         self.cooldown = 600;
@@ -94,24 +138,19 @@ pub fn motion_simulate(
     a: &mut Motion,
     b: &mut Motion,
     meeting: &mut Meeting,
-    active_a: bool,
-    active_b: bool,
+    [first, second]: [Activity; 2],
     size: i32,
     mut elapsed: u32,
 ) {
-    let together = active_a && active_b;
+    let together = first != Activity::Frozen && second != Activity::Frozen;
     while elapsed > 0 {
         let step = if together {
             elapsed.min(TICK - meeting.elapsed)
         } else {
             elapsed
         };
-        if active_a {
-            a.advance(step, size);
-        }
-        if active_b {
-            b.advance(step, size);
-        }
+        a.advance(step, size, first);
+        b.advance(step, size, second);
         elapsed -= step;
         if together {
             meeting.elapsed += step;
@@ -121,6 +160,8 @@ pub fn motion_simulate(
             }
         }
     }
+    a.respond_to_cpu(first);
+    b.respond_to_cpu(second);
 }
 
 pub fn motion_walk(
@@ -165,6 +206,43 @@ pub fn motion_walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Activity::*;
+
+    #[test]
+    fn busy_handoff_keeps_the_remainder_and_never_draws_an_extra_action() {
+        use crate::behavior::{PAW, SIT};
+        for (state, owner) in [
+            (JUMP, Control::Automatic),
+            (JUMP, Control::User),
+            (PAW, Control::User),
+            (SIT, Control::User),
+            (TYPE, Control::User),
+            (TYPE, Control::Cpu),
+        ] {
+            let mut a = Motion::default();
+            a.begin(state, owner);
+            a.behavior.random = 2;
+            let mut b = Motion::default();
+            let mut meeting = Meeting::default();
+            let mut run = |pet: &mut Motion, mode, ms| {
+                motion_simulate(pet, &mut b, &mut meeting, [mode, Frozen], 224, ms);
+            };
+            while a.behavior.remaining > 1 {
+                run(&mut a, HighCpu, TICK);
+                assert_eq!(a.behavior.state, state);
+            }
+            run(&mut a, Frozen, 250);
+            assert_eq!(a.behavior.remaining, 1);
+            run(&mut a, HighCpu, 2 * TICK + 17);
+            assert_eq!(
+                (a.behavior.state, a.behavior.elapsed, a.behavior_ms),
+                (TYPE, 1, 17)
+            );
+            assert_eq!((a.behavior.random, a.y), (2, a.base_y));
+            run(&mut a, Normal, 0);
+            assert_eq!(a.behavior.state, WALK);
+        }
+    }
 
     #[test]
     fn meeting_keeps_partial_time_while_one_cat_is_hidden() {
@@ -173,13 +251,13 @@ mod tests {
         a.behavior.remaining = 100;
         b.behavior.remaining = 100;
         let mut clock = Meeting::default();
-        motion_simulate(&mut a, &mut b, &mut clock, true, true, 224, 49);
-        motion_simulate(&mut a, &mut b, &mut clock, true, false, 224, 250);
+        motion_simulate(&mut a, &mut b, &mut clock, [Normal; 2], 224, 49);
+        motion_simulate(&mut a, &mut b, &mut clock, [Normal, Frozen], 224, 250);
         assert_eq!(
             (clock.elapsed, a.behavior.elapsed, b.behavior.elapsed),
             (49, 5, 0)
         );
-        motion_simulate(&mut a, &mut b, &mut clock, true, true, 224, 1);
+        motion_simulate(&mut a, &mut b, &mut clock, [Normal; 2], 224, 1);
         assert_eq!((a.behavior.state, b.behavior.state), (ALERT, ALERT));
         assert_eq!((a.love_ticks, b.love_ticks, clock.cooldown), (64, 64, 600));
     }

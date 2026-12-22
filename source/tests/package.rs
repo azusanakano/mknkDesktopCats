@@ -57,12 +57,14 @@ fn fixture() -> Result<tempfile::TempDir> {
     }
     let sources = inputs(root, true)?;
     let assets = asset_stamp(root)?;
-    preview_record(
-        root,
-        &sources,
-        &assets,
-        &read(root.join(VIEWER))?,
-        &read(root.join(VIDEO))?,
+    write(
+        root.join(PREVIEW_RECORD),
+        preview_record(
+            &sources,
+            &assets,
+            &read(root.join(VIEWER))?,
+            &read(root.join(VIDEO))?,
+        ),
     )?;
     let report = json!({"premultipliedPixelsChecked":11198750, "generatedAssetsSha256":assets, "sourceSha256":sources, "result":"PASS","version":VERSION,"transformedRgbaMismatches":0,
         "originalSourceBytesVerified":true,"versionInformation":{"productVersion":VERSION},"exeSha256":sha(EXE)});
@@ -183,6 +185,83 @@ fn locked_build_output_reports_path_and_keeps_previous_file() -> Result<()> {
 }
 
 #[test]
+fn preview_rejects_stale_build_inputs_and_executable() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let assets = asset_stamp(root)?;
+    let before = inputs(root, false)?;
+    let record = json!({"inputs":before, "exe":sha(EXE), "assets":assets});
+    write(root.join("source").join(COMPILED), record.to_string())?;
+    assert_eq!(verify_build(root)?.1, assets);
+    for file in [
+        "source/src/rust/motion.rs",
+        "source/dist/mknkDesktopCats.exe",
+        "source/build/assets/sprites.rle",
+    ] {
+        let path = root.join(file);
+        let old = read(&path)?;
+        write(&path, b"changed")?;
+        assert!(verify_build(root).is_err(), "accepted stale {file}");
+        write(path, old)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_preview_rolls_back_changed_and_new_files() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = fixture()?;
+    let root = dir.path();
+    let missing = root.join("preview/walk_frames/yuri_walk_01.png");
+    fs::remove_file(&missing)?;
+    let report = root.join("preview/asset-report.json");
+    write(&report, b"previous")?;
+    let viewer = read(root.join(VIEWER))?;
+    let record = read(root.join(PREVIEW_RECORD))?;
+    let video = root.join(VIDEO);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(&video)?;
+    let update = || publish_preview(root, "inputs", "assets", b"html", b"video");
+    let error = update().unwrap_err();
+    assert!(error.to_string().contains("walk-preview.mp4"), "{error:#}");
+    assert_eq!(read(&report)?, b"previous");
+    assert_eq!(read(root.join(VIEWER))?, viewer);
+    assert_eq!(read(root.join(PREVIEW_RECORD))?, record);
+    assert!(!missing.exists());
+    drop(lock);
+    update()?;
+    assert!(missing.exists());
+    assert_eq!(read(root.join(VIEWER))?, b"html");
+    assert_eq!(read(video)?, b"video");
+    assert_eq!(
+        json_file(root.join(PREVIEW_RECORD))?["video"],
+        sha(b"video")
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_validation_update_keeps_the_previous_pair() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let reference = root.join(REFERENCE);
+    let report = root.join(REPORT);
+    let baseline = read(&reference)?;
+    fs::remove_file(&report)?;
+    fs::create_dir(&report)?;
+    assert!(record_validation(root, b"next").is_err());
+    assert_eq!(read(&reference)?, baseline);
+    fs::remove_dir(&report)?;
+    record_validation(root, b"next")?;
+    assert_eq!(read(&reference)?, b"next");
+    assert_eq!(read(&report)?, b"next");
+    Ok(())
+}
+
+#[test]
 fn stale_frames_templates_and_reports_are_rejected() -> Result<()> {
     let dir = fixture()?;
     let root = dir.path();
@@ -271,12 +350,14 @@ fn preview_and_check_must_use_the_same_run_atlas() -> Result<()> {
     let changed = asset_stamp(root)?;
     fs::write(atlas, original)?;
     // Simulate previewing a second build, then restoring the checked files.
-    preview_record(
-        root,
-        &inputs(root, true)?,
-        &changed,
-        &read(root.join(VIEWER))?,
-        &read(root.join(VIDEO))?,
+    write(
+        root.join(PREVIEW_RECORD),
+        preview_record(
+            &inputs(root, true)?,
+            &changed,
+            &read(root.join(VIEWER))?,
+            &read(root.join(VIDEO))?,
+        ),
     )?;
     let err = build_fixture(root).unwrap_err().to_string();
     assert!(err.contains("changed since preview"), "{err}");

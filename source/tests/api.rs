@@ -7,6 +7,8 @@ type Ini = BTreeMap<String, Vec<u8>>;
 #[derive(Default)]
 pub(super) struct Sim {
     pub(super) time: u64,
+    pub(super) cpu_times: Option<[u64; 3]>,
+    pub(super) cpu_reads: usize,
     pub(super) work: Rect,
     pub(super) cursor: Point,
     pub(super) captured: Handle,
@@ -138,6 +140,21 @@ pub(in crate::desktop) unsafe fn BCryptHash(
 }
 pub(in crate::desktop) unsafe fn GetTickCount64() -> u64 {
     sim(|s| s.time)
+}
+pub(in crate::desktop) unsafe fn GetSystemTimes(
+    idle: *mut u64,
+    kernel: *mut u64,
+    user: *mut u64,
+) -> i32 {
+    let Some(times) = sim(|s| {
+        s.cpu_reads += 1;
+        s.cpu_times
+    }) else {
+        return 0;
+    };
+    // The caller supplies three writable FILETIME outputs.
+    unsafe { [*idle, *kernel, *user] = times };
+    1
 }
 pub(in crate::desktop) unsafe fn Sleep(_: u32) {}
 pub(in crate::desktop) unsafe fn GetLastError() -> u32 {
@@ -275,8 +292,8 @@ pub(in crate::desktop) unsafe fn CopyFileW(src: W, dst: W, exclusive: i32) -> i3
 pub(in crate::desktop) unsafe fn MoveFileExW(src: W, dst: W, flags: u32) -> i32 {
     assert_eq!(string(src), TMP);
     assert_eq!(string(dst), string(PROFILE.get().as_ptr()));
-    assert_eq!(flags & 1, 1);
     sim(|s| {
+        assert_eq!(flags, 8 | u32::from(!s.settings.is_empty()));
         if let Some(error) = s.move_errors.pop() {
             s.last_error = error;
             return 0;

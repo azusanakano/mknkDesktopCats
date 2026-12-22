@@ -146,9 +146,10 @@ fn retry_conflict<T>(mut attempt: impl FnMut() -> Result<T, u32>) -> Result<T, u
 }
 
 // Reuse the completed file. Never repeat the writer or remove the old file.
-fn replace_staged(temp: W, dest: W) -> bool {
+fn move_staged(temp: W, dest: W, replace: bool) -> bool {
     retry_conflict(|| unsafe {
-        if MoveFileExW(temp, dest, 1 | 8) != 0 {
+        // MOVEFILE_WRITE_THROUGH, optionally MOVEFILE_REPLACE_EXISTING.
+        if MoveFileExW(temp, dest, 8 | u32::from(replace)) != 0 {
             Ok(())
         } else {
             Err(GetLastError())
@@ -157,36 +158,85 @@ fn replace_staged(temp: W, dest: W) -> bool {
     .is_ok()
 }
 
-pub(super) fn stage(dir: W, prefix: W, dest: W, write: impl FnOnce(W) -> bool) -> bool {
+fn temporary(dir: W, prefix: W) -> Option<Path> {
     let mut temp = Path::default();
-    unsafe {
-        if GetTempFileNameW(dir, prefix, 0, temp.0.as_mut_ptr()) == 0 {
-            return false;
-        }
-        if write(temp.as_ptr()) && replace_staged(temp.as_ptr(), dest) {
-            return true;
-        }
-        DeleteFileW(temp.as_ptr());
+    let id = unsafe { GetTempFileNameW(dir, prefix, 0, temp.0.as_mut_ptr()) };
+    (id != 0).then_some(temp)
+}
+
+fn stage(dir: W, prefix: W, dest: W, replace: bool, write: impl FnOnce(W) -> bool) -> bool {
+    let Some(temp) = temporary(dir, prefix) else {
+        return false;
+    };
+    if write(temp.as_ptr()) && move_staged(temp.as_ptr(), dest, replace) {
+        return true;
     }
+    unsafe { DeleteFileW(temp.as_ptr()) };
     false
 }
+
+// Only a missing file or a writable regular file can be a staging target.
+fn existing_file(path: W) -> Option<bool> {
+    let attr = unsafe { GetFileAttributesW(path) };
+    if attr == u32::MAX {
+        return (unsafe { GetLastError() } == ERROR_FILE_NOT_FOUND).then_some(false);
+    }
+    (attr & (1 | 16 | 0x400) == 0).then_some(true)
+}
+
+// An inactive side can still hold an earlier PNG after an interrupted
+// save or a damaged selector. Retain its bytes until the INI is committed.
+pub(super) fn stage_image(
+    dir: W,
+    dest: W,
+    write: impl FnOnce(W) -> bool,
+    commit_selector: impl FnOnce() -> bool,
+) -> bool {
+    let Some(exists) = existing_file(dest) else {
+        return false;
+    };
+    let backup = if exists {
+        let Some(backup) = temporary(dir, w!("bak")) else {
+            return false;
+        };
+        if unsafe { CopyFileW(dest, backup.as_ptr(), 0) } == 0 {
+            unsafe { DeleteFileW(backup.as_ptr()) };
+            return false;
+        }
+        Some(backup)
+    } else {
+        None
+    };
+    let installed = stage(dir, w!("cat"), dest, exists, write);
+    let committed = installed && commit_selector();
+    if installed && !committed {
+        if let Some(backup) = backup {
+            // If another reader blocks restoration, leave the backup intact.
+            move_staged(backup.as_ptr(), dest, true);
+        } else {
+            unsafe { DeleteFileW(dest) };
+        }
+    } else if let Some(backup) = backup {
+        unsafe { DeleteFileW(backup.as_ptr()) };
+    }
+    committed
+}
+
 pub(super) fn commit(write: impl FnOnce(W) -> bool) -> bool {
     let path = PROFILE.get();
     if path.empty() {
         return false;
     }
-    let attr = unsafe { GetFileAttributesW(path.as_ptr()) };
-    let exists = attr != u32::MAX;
-    // Reject read-only files, directories, reparse points and unknown errors.
-    if exists && attr & (1 | 16 | 0x400) != 0 {
+    let Some(exists) = existing_file(path.as_ptr()) else {
         return false;
-    }
-    if !exists && unsafe { GetLastError() != ERROR_FILE_NOT_FOUND } {
-        return false;
-    }
-    stage(DIRECTORY.get().as_ptr(), w!("mkn"), path.as_ptr(), |temp| {
-        (!exists || unsafe { CopyFileW(path.as_ptr(), temp, 0) != 0 }) && write(temp)
-    })
+    };
+    stage(
+        DIRECTORY.get().as_ptr(),
+        w!("mkn"),
+        path.as_ptr(),
+        exists,
+        |temp| (!exists || unsafe { CopyFileW(path.as_ptr(), temp, 0) != 0 }) && write(temp),
+    )
 }
 
 // Only the three fixed, padding-free UTF-16 record types implement this

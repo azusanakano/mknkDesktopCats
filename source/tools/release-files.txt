@@ -68,6 +68,7 @@ source/build.sh
 source/src/rust/behavior.rs
 source/src/rust/cat_image.rs
 source/src/rust/catalog.rs
+source/src/rust/desktop/cpu.rs
 source/src/rust/desktop/dialogs.rs
 source/src/rust/desktop/gallery.rs
 source/src/rust/desktop/library.rs

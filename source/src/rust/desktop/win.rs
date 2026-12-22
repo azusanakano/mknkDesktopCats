@@ -125,6 +125,7 @@ pub(super) use imports;
 
 imports! {
     GetTickCount64()->u64;
+    GetSystemTimes(*mut u64,*mut u64,*mut u64)->i32;
     GetLastError()->u32;
     Sleep(u32);
     CloseHandle(Handle)->i32;
