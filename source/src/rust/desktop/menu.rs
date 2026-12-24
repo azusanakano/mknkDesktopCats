@@ -1,6 +1,6 @@
 //! Notification icon, context menu and native dialogs.
 use super::*;
-use crate::behavior::{ACTION_COUNT, COMPUTER};
+use crate::behavior::{ACTION_COUNT, supports_action};
 
 local!(NOTE:Tray=unsafe{core::mem::zeroed()});
 local!(TRAY_ADDED:i32=0);
@@ -170,28 +170,28 @@ const ACTIONS: [W; ACTION_COUNT] = [
     w!("パソコンを操作する（ネズミと一緒）"),
 ];
 const BASES: [u32; 2] = [1100, 1120];
-fn action_count(cat: usize) -> usize {
-    if IMAGES[cat].get().has_gestures() {
-        ACTION_COUNT
-    } else {
-        COMPUTER as usize
-    }
+fn action_items(cat: usize) -> impl Iterator<Item = (u32, i32, W)> {
+    let full = IMAGES[cat].get().has_gestures();
+    ACTIONS.iter().enumerate().filter_map(move |(i, &text)| {
+        let state = i as i32;
+        supports_action(state, full).then_some((BASES[cat] + i as u32, state, text))
+    })
 }
-pub(super) fn actions(cat: usize, base: u32) -> Handle {
+pub(super) fn actions(cat: usize) -> Handle {
     let menu = popup();
     if menu != 0 {
         let active = PETS[cat].get().motion.behavior.state;
-        for (i, text) in ACTIONS[..action_count(cat)].iter().enumerate() {
-            item(menu, base + i as u32, *text, active == i as i32)
+        for (id, state, text) in action_items(cat) {
+            item(menu, id, text, active == state)
         }
     }
     menu
 }
 pub(super) fn dispatch(id: u32) -> bool {
-    for (i, base) in BASES.into_iter().enumerate() {
-        if (base..base + action_count(i) as u32).contains(&id) {
-            begin(&PETS[i], (id - base) as i32);
-            PETS[i].edit(|p| p.motion.fresh = 0);
+    for (i, pet) in PETS.iter().enumerate() {
+        if let Some((_, state, _)) = action_items(i).find(|&(key, _, _)| key == id) {
+            begin(pet, state);
+            pet.edit(|p| p.motion.fresh = 0);
             MEETING.edit(|m| m.cooldown = 600);
             return true;
         }
@@ -308,11 +308,7 @@ pub(super) fn context_menu(cat: usize) {
     item(menu, 1003, w!("動きを一時停止"), s.paused != 0);
     item(menu, 1004, w!("クリックをすり抜ける"), s.through != 0);
     for i in 0..2 {
-        submenu(
-            menu,
-            actions(i, BASES[i]),
-            label(i, false, wide!("の動作")).as_ptr(),
-        )
+        submenu(menu, actions(i), label(i, false, wide!("の動作")).as_ptr())
     }
     for (base, name, selected, choices) in [
         (

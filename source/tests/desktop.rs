@@ -475,7 +475,7 @@ fn input_and_clocks() {
             interaction();
             let old = PETS[1 - i].get().motion.behavior;
             assert!(dispatch(base + state as u32));
-            assert_ne!(actions(i, base), 0);
+            assert_ne!(actions(i), 0);
             let motion = PETS[i].get().motion;
             assert_eq!(
                 (motion.behavior.state, motion.frame),

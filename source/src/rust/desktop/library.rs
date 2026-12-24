@@ -1,6 +1,7 @@
 //! Two live cats and twelve independent snapshots. Only the INI selector
 //! commits a change. The previous PNG stays in place until that succeeds.
 use super::*;
+use crate::behavior::{WALK, supports_action};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -241,6 +242,25 @@ pub(super) enum Snapshot {
     Png(png::SheetId),
 }
 
+// Only publish a new live image after its INI selector has been committed.
+// A walk-only sheet cannot display a pending mouse sequence.
+fn install(cat: usize, image: Image, name: Name) {
+    replace(cat, image);
+    let pet = &PETS[cat];
+    pet.edit(|p| {
+        p.rendered = 0;
+        if !supports_action(p.motion.behavior.state, image.has_gestures()) {
+            p.motion.begin(WALK, motion::Control::Automatic);
+        }
+    });
+    if pet.get().hwnd != 0 {
+        cache(pet, size());
+        render(pet);
+        refresh_timer();
+    }
+    publish(cat, name);
+}
+
 fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Snapshot>) -> i32 {
     if PROFILE.get().empty() {
         return SAVE_ERROR;
@@ -283,19 +303,11 @@ fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Sna
     match target {
         Target::Slot(i) => LIBRARY[i].set(record),
         Target::Live(i) => {
-            // Transfer ownership only once the new INI selector is durable.
             let image = match decoded {
                 Some(png) => Image::from_png(source, png),
                 None => Image::builtin(origin as usize),
             };
-            replace(i, image);
-            let pet = &PETS[i];
-            pet.edit(|p| p.rendered = 0);
-            if pet.get().hwnd != 0 {
-                cache(pet, size());
-                render(pet);
-            }
-            publish(i, name);
+            install(i, image, name);
         }
     }
     OK

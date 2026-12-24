@@ -44,7 +44,7 @@ fn menu() {
 fn computer_menu() {
     unsafe {
         for (cat, base) in [1100, 1120].into_iter().enumerate() {
-            let choices = actions(cat, base);
+            let choices = actions(cat);
             let index = crate::behavior::COMPUTER;
             assert_eq!(GetMenuItemID(choices, index), base + index as u32);
             let mut text = [0; 64];
@@ -395,7 +395,17 @@ fn windows_png_library_migration_and_recovery() {
     assert_eq!(IMAGES[0].get().source.origin, 1);
     assert_eq!(counts(), [0, 8]);
     assert_eq!(name(1), "麦&空🐾");
+    // Switching from a built-in cat to a saved single image also ends the mouse gesture.
+    assert!(dispatch(1113));
     assert_eq!(select(0, 1, None), OK);
+    assert_eq!(PETS[0].get().motion.behavior.state, crate::behavior::WALK);
+    assert!(!dispatch(1113));
+    unsafe {
+        let choices = actions(0);
+        assert_eq!(GetMenuItemCount(choices), 13);
+        assert_eq!(GetMenuItemID(choices, 12), 1112);
+        assert_ne!(DestroyMenu(choices), 0);
+    }
     assert_eq!(name(0), "ミケ");
     assert_eq!(save_slot(0, 0), OK);
     assert_eq!(select(0, 0, None), OK);

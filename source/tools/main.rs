@@ -92,8 +92,8 @@ mod viewer;
 mod windows;
 
 fn check(v: &str) -> Result<()> {
-    let sources = package::inputs(Path::new(".."), true)?;
-    let (exe, assets) = package::verify_build(Path::new(".."))?;
+    let root = Path::new("..");
+    let build = package::verify_build(root)?;
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let tests = |args: &[&str]| {
         run(Command::new(&cargo)
@@ -104,25 +104,17 @@ fn check(v: &str) -> Result<()> {
     if cfg!(windows) {
         tests(&["--lib", "--features", "native", "--", "native::"])?;
     }
-    tests(&["--bin", "cats-tools", "--", "package::"])?;
+    tests(&["--bin", "cats-tools", "--", "package::", "pe::"])?;
     let api = codec::Codec::open()?;
     let blob = read("build/assets/sprites.rle")?;
-    let info = pe::check(&api, &exe, v, &blob)?;
+    let info = pe::check(&api, &build.exe, v, &blob)?;
     let mut report = images::check(&api, v, &blob)?;
-    ensure!(
-        sources == package::inputs(Path::new(".."), true)?,
-        "sources changed during verification"
-    );
-    ensure!(
-        package::asset_stamp(Path::new(".."))? == assets,
-        "assets changed during verification"
-    );
-    report["generatedAssetsSha256"] = json!(assets);
-    report["sourceSha256"] = json!(sources);
+    report["generatedAssetsSha256"] = json!(build.assets);
+    report["sourceSha256"] = json!(build.sources);
     report["result"] = json!("PASS");
     report["version"] = json!(v);
-    report["exeBytes"] = json!(exe.len());
-    report["exeSha256"] = json!(sha(&exe));
+    report["exeBytes"] = json!(build.exe.len());
+    report["exeSha256"] = json!(sha(&build.exe));
     report["versionInformation"] = info;
     report["windowsNativeApiTested"] = json!(cfg!(windows));
     report["preservedFromV190"] = json!({
@@ -144,7 +136,8 @@ fn check(v: &str) -> Result<()> {
     });
     let mut bytes = serde_json::to_vec_pretty(&report)?;
     bytes.push(b'\n');
-    package::record_validation(Path::new(".."), &bytes)?;
+    build.ensure_current(root)?;
+    package::record_validation(root, &bytes)?;
     println!("mknkDesktopCats v{v} PASS {}", report["exeSha256"]);
     Ok(())
 }

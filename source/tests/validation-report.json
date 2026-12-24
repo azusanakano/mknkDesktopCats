@@ -839,16 +839,16 @@
   "windowsCpuMeasured": false,
   "embeddedAssetBytesVerified": 11522893,
   "premultipliedPixelsChecked": 11198750,
-  "generatedAssetsSha256": "fbe5ef2a2f9dedf076681ec8adb103050e991f5fa7d9a058b275b2550eb0adcb",
-  "sourceSha256": "95162ac9cb856d15613461ce379fadc8781a80d3b97babc573bf9f24e1f0ae3d",
+  "generatedAssetsSha256": "635ca5cb615f372ee55748b3cb99731cfc314fc61d1d786e3b9efddacae7ef4a",
+  "sourceSha256": "1a37181060064e77c15f21e561044135876232912b97bc92543ac18880a474f6",
   "result": "PASS",
-  "version": "2.2.0",
-  "exeBytes": 12007424,
-  "exeSha256": "cb9c807dc9e9067bb490e40729c244d3015784443c164529b9139dea60f4d10b",
+  "version": "2.2.1",
+  "exeBytes": 12008960,
+  "exeSha256": "39a86dfc5476aa4205bd41120f091cbef88940776a076f5923dc8c73c7500b0b",
   "versionInformation": {
     "result": "PASS",
-    "productVersion": "2.2.0",
-    "fileVersion": "2.2.0.0",
+    "productVersion": "2.2.1",
+    "fileVersion": "2.2.1.0",
     "resourceLanguage": "Japanese/Unicode",
     "resourceRvaValid": true,
     "embeddedImageCount": 62,
@@ -864,6 +864,10 @@
       128,
       256
     ],
+    "embeddedComputerArt": {
+      "art_source/typing/desk.bgra": "e6ae71ff947ea83a46c6fdf979f83cb6f890d2c1a7f6c04ab199123325731afc",
+      "art_source/typing/mouse.bgra": "eb6bc894be780cdb800f1061d248ca6bfaead24f3ab4819e6383af984ae36c1f"
+    },
     "galleryRows": [
       1,
       2,

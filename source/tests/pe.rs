@@ -228,6 +228,35 @@ fn icons(r: &Resources, api: &codec::Codec) -> Result<()> {
     ensure!(next == ico.len());
     Ok(())
 }
+fn computer_art(exe: &[u8]) -> Result<Value> {
+    let mut layers = json!({});
+    for (file, _) in assets::COMPUTER_ART {
+        let bytes = read(file)?;
+        ensure!(
+            !bytes.is_empty() && exe.windows(bytes.len()).any(|s| s == bytes),
+            "missing {file} in EXE"
+        );
+        layers[file] = json!(sha(bytes));
+    }
+    Ok(layers)
+}
+
+#[test]
+fn both_computer_layers_must_reach_the_executable() -> Result<()> {
+    let desk = read("art_source/typing/desk.bgra")?;
+    let mouse = read("art_source/typing/mouse.bgra")?;
+    let mut exe = [desk.as_slice(), mouse.as_slice()].concat();
+    let layers = computer_art(&exe)?;
+    assert_eq!(layers["art_source/typing/desk.bgra"], sha(&desk));
+    assert_eq!(layers["art_source/typing/mouse.bgra"], sha(&mouse));
+    for i in [desk.len() / 2, desk.len() + mouse.len() / 2] {
+        exe[i] ^= 1;
+        assert!(computer_art(&exe).is_err());
+        exe[i] ^= 1;
+    }
+    Ok(())
+}
+
 pub fn check(api: &codec::Codec, exe: &[u8], v: &str, blob: &[u8]) -> Result<Value> {
     let pe = long(exe, 60)?;
     let opt = pe + 24;
@@ -303,6 +332,7 @@ pub fn check(api: &codec::Codec, exe: &[u8], v: &str, blob: &[u8]) -> Result<Val
         json!({"result":"PASS","productVersion":v,"fileVersion":format!("{v}.0"),
         "resourceLanguage":"Japanese/Unicode","resourceRvaValid":true,"embeddedImageCount":62,
         "runtimeVersionLabelsPresent":true,"embeddedIconSizesVerified":[16,20,24,32,40,48,64,128,256],
+        "embeddedComputerArt":computer_art(exe)?,
         "galleryRows":[1,2,3],"windowsExplorerTested":false,"imports":dlls}),
     )
 }

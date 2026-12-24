@@ -359,6 +359,61 @@ fn cpu_gestures() {
     tick(1000);
 }
 
+fn change_during_computer() {
+    let [other, pet] = &PETS;
+    for (count, owner) in [(1, motion::Control::User), (8, motion::Control::Automatic)] {
+        assert_eq!(set_image(1, null()), OK);
+        pet.edit(|p| p.motion.begin(COMPUTER, owner));
+        simulate(217, false);
+        SETTINGS.edit(|s| s.paused = 1);
+        let before = pet.get().motion;
+        let unchanged = || {
+            let m = pet.get().motion;
+            assert_eq!(
+                (m.behavior.state, m.behavior.elapsed, m.behavior_ms),
+                (COMPUTER, 4, 17)
+            );
+            assert!(m.control == owner);
+            assert_eq!(m.behavior.random, before.behavior.random);
+        };
+        // A different full sheet can continue the same gesture.
+        sim(|s| s.image_count = 31);
+        assert_eq!(set_image(1, w!("full.png")), OK);
+        unchanged();
+        sim(|s| s.image_count = count);
+        fail("move", 1);
+        assert_eq!(set_image(1, w!("basic.png")), SAVE_ERROR);
+        unchanged();
+        let neighbor = picture(other);
+        assert_eq!(set_image(1, w!("basic.png")), OK);
+        assert!(!dispatch(1133));
+        assert_ne!(actions(1), 0);
+        let m = pet.get().motion;
+        assert_eq!(
+            m.behavior.state, WALK,
+            "unsupported gesture still has {} ticks",
+            m.behavior.remaining
+        );
+        assert!(m.control == motion::Control::Automatic);
+        assert_eq!(
+            (m.x, m.y, m.gait.phase),
+            (before.x, before.y, before.gait.phase)
+        );
+        assert_eq!(SETTINGS.get().paused, 1);
+        assert!(picture(other) == neighbor);
+        sim(|s| {
+            assert_eq!(s.items.len(), 13);
+            assert_eq!(s.items[0].1 & 8, 8);
+        });
+        simulate(200, false);
+        assert_eq!(pet.get().motion.behavior.elapsed, 0);
+        SETTINGS.edit(|s| s.paused = 0);
+        tick(50);
+        tick(50);
+        assert_ne!(pet.get().motion.x, before.x);
+    }
+}
+
 pub(super) fn scenarios() {
     interaction();
     let bundle = std::fs::read("build/assets/sprites.rle").unwrap();
@@ -431,6 +486,7 @@ pub(super) fn scenarios() {
     }
     gallery_and_png();
     cpu_gestures();
+    change_during_computer();
     PETS.iter().for_each(destroy_surface);
     free_sprites();
     sim(|s| {

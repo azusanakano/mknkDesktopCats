@@ -185,14 +185,22 @@ fn locked_build_output_reports_path_and_keeps_previous_file() -> Result<()> {
 }
 
 #[test]
-fn preview_rejects_stale_build_inputs_and_executable() -> Result<()> {
+fn check_and_preview_reject_changes_before_and_during_processing() -> Result<()> {
     let dir = fixture()?;
     let root = dir.path();
     let assets = asset_stamp(root)?;
     let before = inputs(root, false)?;
     let record = json!({"inputs":before, "exe":sha(EXE), "assets":assets});
     write(root.join("source").join(COMPILED), record.to_string())?;
-    assert_eq!(verify_build(root)?.1, assets);
+    let build = verify_build(root)?;
+    assert_eq!(build.assets, assets);
+    build.ensure_current(root)?;
+    let tests = root.join("source/tests/core.rs");
+    let original = read(&tests)?;
+    write(&tests, "edited test")?;
+    assert!(build.ensure_current(root).is_err());
+    write(&tests, original)?;
+    build.ensure_current(root)?;
     for file in [
         "source/src/rust/motion.rs",
         "source/dist/mknkDesktopCats.exe",
@@ -202,7 +210,12 @@ fn preview_rejects_stale_build_inputs_and_executable() -> Result<()> {
         let old = read(&path)?;
         write(&path, b"changed")?;
         assert!(verify_build(root).is_err(), "accepted stale {file}");
+        assert!(
+            build.ensure_current(root).is_err(),
+            "missed mid-run change to {file}"
+        );
         write(path, old)?;
+        build.ensure_current(root)?;
     }
     Ok(())
 }

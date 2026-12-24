@@ -362,9 +362,25 @@ fn bundle(frames: &[Frame]) -> Vec<u8> {
     data
 }
 
+// v2.2.0 layers are embedded separately from the original v1.15.0 sprite bundle.
+pub const COMPUTER_ART: [(&str, &str); 2] = [
+    (
+        "art_source/typing/desk.bgra",
+        "e6ae71ff947ea83a46c6fdf979f83cb6f890d2c1a7f6c04ab199123325731afc",
+    ),
+    (
+        "art_source/typing/mouse.bgra",
+        "eb6bc894be780cdb800f1061d248ca6bfaead24f3ab4819e6383af984ae36c1f",
+    ),
+];
+
 pub fn approved() -> Result<Value> {
-    let hashes = json_file("tests/approved-v1.15.0.json")?;
-    for (file, expected) in hashes.as_object().context("artwork hashes")? {
+    let mut hashes = json_file("tests/approved-v1.15.0.json")?;
+    let files = hashes.as_object_mut().context("artwork hashes")?;
+    for (file, expected) in COMPUTER_ART {
+        files.insert(file.to_owned(), json!(expected));
+    }
+    for (file, expected) in files.iter() {
         if file.starts_with("art_source/") && !file.ends_with(".ico") {
             ensure!(sha(read(file)?) == *expected, "unapproved artwork {file}");
         }

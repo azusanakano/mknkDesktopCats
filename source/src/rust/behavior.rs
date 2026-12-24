@@ -53,6 +53,11 @@ static ACTIONS: [Action; ACTION_COUNT] = [
     action(14, COMPUTER_TICKS, 0, 1), // mouse and keyboard
 ];
 
+// Use the same eligibility rule for the menu, random draws and live image changes.
+pub fn supports_action(state: i32, with_mouse: bool) -> bool {
+    (WALK..ACTION_COUNT as i32).contains(&state) && (state != COMPUTER || with_mouse)
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Behavior {
     pub state: i32,
@@ -91,7 +96,7 @@ impl Behavior {
     }
 
     pub fn begin(&mut self, state: i32) {
-        self.state = if (WALK..=COMPUTER).contains(&state) {
+        self.state = if supports_action(state, true) {
             state
         } else {
             WALK
@@ -117,10 +122,10 @@ impl Behavior {
                     // The last roll used to select typing. Keep its original
                     // duration for sheets without the computer artwork.
                     let state = id as i32;
-                    self.begin(if state == COMPUTER && !with_mouse {
-                        TYPE
-                    } else {
+                    self.begin(if supports_action(state, with_mouse) {
                         state
+                    } else {
+                        TYPE
                     });
                     break;
                 }

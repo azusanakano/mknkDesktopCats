@@ -156,7 +156,33 @@ pub fn record_build(before: &str) -> Result<()> {
         json!({"inputs":before, "exe":exe, "assets":assets}).to_string(),
     )
 }
-pub fn verify_build(root: &Path) -> Result<(Vec<u8>, String)> {
+// Keep the exact inputs used by check and preview until publication.
+pub struct VerifiedBuild {
+    pub exe: Vec<u8>,
+    pub sources: String,
+    pub assets: String,
+}
+
+impl VerifiedBuild {
+    pub fn ensure_current(&self, root: &Path) -> Result<()> {
+        ensure!(
+            inputs(root, true)? == self.sources,
+            "sources changed during processing"
+        );
+        ensure!(
+            asset_stamp(root)? == self.assets,
+            "assets changed during processing"
+        );
+        ensure!(
+            read(root.join("source/dist").join(EXE))? == self.exe,
+            "EXE changed during processing, run build again"
+        );
+        Ok(())
+    }
+}
+
+pub fn verify_build(root: &Path) -> Result<VerifiedBuild> {
+    let sources = inputs(root, true)?;
     let source = root.join("source");
     let record = json_file(source.join(COMPILED)).context("run build before check or preview")?;
     let exe = read(source.join("dist").join(EXE))?;
@@ -169,7 +195,11 @@ pub fn verify_build(root: &Path) -> Result<(Vec<u8>, String)> {
         record["assets"] == actual,
         "generated assets changed, run build again"
     );
-    Ok((exe, actual))
+    Ok(VerifiedBuild {
+        exe,
+        sources,
+        assets: actual,
+    })
 }
 
 fn preview_record(sources: &str, assets: &str, html: &[u8], video: &[u8]) -> String {
@@ -178,8 +208,7 @@ fn preview_record(sources: &str, assets: &str, html: &[u8], video: &[u8]) -> Str
 
 pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
     let root = Path::new("..");
-    let sources = inputs(root, true)?;
-    let (_, assets) = verify_build(root)?;
+    let build = verify_build(root)?;
     // Keep the last working HTML and video if either renderer fails.
     let staging = tempfile::tempdir_in("build")?;
     let html = staging.path().join("walk-check.html");
@@ -187,15 +216,8 @@ pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
     viewer::build(api, v, &html)?;
     video::build(api, v, &video, None)?;
     let (html, video) = (read(html)?, read(video)?);
-    ensure!(
-        inputs(root, true)? == sources,
-        "sources changed during preview generation"
-    );
-    ensure!(
-        asset_stamp(root)? == assets,
-        "assets changed during preview generation"
-    );
-    publish_preview(root, &sources, &assets, &html, &video)?;
+    build.ensure_current(root)?;
+    publish_preview(root, &build.sources, &build.assets, &html, &video)?;
     println!("{}", root.join(VIDEO).display());
     Ok(())
 }
