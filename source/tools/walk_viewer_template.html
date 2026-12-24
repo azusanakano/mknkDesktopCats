@@ -14,7 +14,8 @@
 <option value="paw">前足を振る</option><option value="sit">座る（まばたき）</option>
 <option value="tilt">首をかしげる</option><option value="bow">しょんぼりする</option>
 <option value="look">あたりを見回す</option><option value="review">手元を確かめる</option>
-<option value="type">パソコンを打つ</option><option value="jump">ジャンプする</option>
+<option value="type">パソコンを打つ</option><option value="computer">パソコンを操作する（ネズミと一緒）</option>
+<option value="jump">ジャンプする</option>
 <option value="walk" selected>歩く</option><option value="run">走る</option>
 <option value="sleep">眠る</option><option value="stretch">伸びをする</option>
 <option value="alert">こちらを見る</option></select></label></div>
@@ -160,6 +161,7 @@ Promise.all(pets.flatMap(p=>[p.sheet,p.original,p.run,p.gestures.image,...Object
  }
  for(const pet of pets){if(pet.sheet.naturalWidth!==config.cellSize*pet.columns||pet.sheet.naturalHeight!==config.cellSize*pet.rows||pet.original.naturalWidth!==pet.sourceWidth||pet.original.naturalHeight!==pet.sourceHeight||Object.values(pet.rest).some(image=>image.naturalWidth!==config.cellSize||image.naturalHeight!==config.cellSize))throw new Error('Image dimensions do not match');for(const id of [pet.name,pet.name+'-original']){el(id).width=config.cellSize;el(id).height=config.cellSize;}const full=el(pet.name+'-source-sheet');full.src=pet.original.src;full.width=pet.sourceWidth;full.height=pet.sourceHeight;}
  el('seek').max=config.frames-1;
+ if(location.hash==='#computer')el('action').value='computer';
  ready=true;
  el('action').disabled=false;selectAction();
 }).catch(()=>{el('error').textContent='画像を開けませんでした。ファイルをブラウザーで開き直してください。';});

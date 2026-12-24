@@ -13,6 +13,9 @@ pub const BOW: i32 = 9;
 pub const LOOK: i32 = 10;
 pub const REVIEW: i32 = 11;
 pub const TYPE: i32 = 12;
+pub const COMPUTER: i32 = 13;
+pub const ACTION_COUNT: usize = COMPUTER as usize + 1;
+pub const COMPUTER_TICKS: u32 = 200;
 pub const JUMP_TICKS: u32 = 40;
 pub const TICK: u32 = 50;
 
@@ -33,20 +36,21 @@ const fn action(frame: i32, ticks: u32, random_ticks: u32, chance: u32) -> Actio
 }
 
 // In PetState order. A negative frame follows the shared gait clock.
-static ACTIONS: [Action; 13] = [
+static ACTIONS: [Action; ACTION_COUNT] = [
     action(-1, 100, 220, 38), // walk
     action(8, 45, 70, 12),    // sit
     action(9, 110, 150, 9),   // sleep
     action(10, 30, 0, 7),     // stretch
     action(11, 30, 0, 6),     // paw
     action(12, JUMP_TICKS, 0, 3),
-    action(13, 35, 35, 4), // alert
-    action(-1, 45, 55, 4), // run
-    action(8, 52, 0, 4),   // tilt
-    action(8, 40, 0, 3),   // bow
-    action(8, 84, 0, 4),   // look
-    action(8, 48, 0, 3),   // review
-    action(14, 96, 0, 3),  // type
+    action(13, 35, 35, 4),            // alert
+    action(-1, 45, 55, 4),            // run
+    action(8, 52, 0, 4),              // tilt
+    action(8, 40, 0, 3),              // bow
+    action(8, 84, 0, 4),              // look
+    action(8, 48, 0, 3),              // review
+    action(14, 96, 0, 2),             // type
+    action(14, COMPUTER_TICKS, 0, 1), // mouse and keyboard
 ];
 
 #[derive(Clone, Copy, Default)]
@@ -87,7 +91,7 @@ impl Behavior {
     }
 
     pub fn begin(&mut self, state: i32) {
-        self.state = if (WALK..=TYPE).contains(&state) {
+        self.state = if (WALK..=COMPUTER).contains(&state) {
             state
         } else {
             WALK
@@ -100,7 +104,7 @@ impl Behavior {
         }
     }
 
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self, with_mouse: bool) {
         if self.remaining > 1 {
             self.remaining -= 1;
             self.elapsed = self.elapsed.wrapping_add(1);
@@ -110,7 +114,14 @@ impl Behavior {
             let mut roll = self.next_random() % 100;
             for (id, a) in ACTIONS.iter().enumerate() {
                 if roll < a.chance {
-                    self.begin(id as i32);
+                    // The last roll used to select typing. Keep its original
+                    // duration for sheets without the computer artwork.
+                    let state = id as i32;
+                    self.begin(if state == COMPUTER && !with_mouse {
+                        TYPE
+                    } else {
+                        state
+                    });
                     break;
                 }
                 roll -= a.chance;
@@ -147,7 +158,7 @@ mod tests {
 
     #[test]
     fn invalid_actions_restart_a_walk_without_indexing_the_table() {
-        for state in [i32::MIN, -1, TYPE + 1, i32::MAX] {
+        for state in [i32::MIN, -1, COMPUTER + 1, i32::MAX] {
             let mut b = Behavior::default();
             b.begin(state);
             assert_eq!(b.state, WALK);
@@ -160,5 +171,20 @@ mod tests {
     fn every_action_has_a_duration_and_the_chances_cover_all_rolls() {
         assert!(ACTIONS.iter().all(|a| a.ticks > 0));
         assert_eq!(ACTIONS.iter().map(|a| a.chance).sum::<u32>(), 100);
+    }
+
+    #[test]
+    fn mouse_roll_keeps_the_original_timing_on_simple_sheets() {
+        let mut full = Behavior {
+            remaining: 1,
+            random: 48_420,
+            ..Behavior::default()
+        };
+        let mut basic = full;
+        full.tick(true);
+        basic.tick(false);
+        assert_eq!(full.random, basic.random);
+        assert_eq!((full.state, full.remaining * TICK), (COMPUTER, 10_000));
+        assert_eq!((basic.state, basic.remaining * TICK), (TYPE, 4_800));
     }
 }

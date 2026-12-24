@@ -1,7 +1,9 @@
 //! Deterministic gesture keys and sampling shared by the desktop and viewer.
 //! All displacements use 1/64 of a pixel on the unmirrored source artwork.
-use crate::behavior::{BOW, LOOK, PAW, REVIEW, SIT, TILT, TYPE};
+use crate::behavior::{BOW, COMPUTER, COMPUTER_TICKS, LOOK, PAW, REVIEW, SIT, TILT, TYPE};
 use crate::sprites::SIDE;
+#[path = "computer.rs"]
+mod computer;
 pub type Pixel = [u8; 4];
 
 const BLINK: i32 = 1;
@@ -11,6 +13,8 @@ const SCAN: i32 = 4;
 const CHECK: i32 = 5;
 const WAVE: i32 = 6;
 const KEYS: i32 = 7;
+// The longer mouse sequence needs one repaint key per tick.
+const COMPUTER_KEY: i32 = 8 * 32;
 
 fn pulse(tick: i32, start: i32, rise: i32, hold: i32, fall: i32, peak: i32) -> i32 {
     let t = tick - start;
@@ -42,6 +46,7 @@ pub fn gesture_pose(state: i32, elapsed: u32) -> i32 {
         }
         REVIEW => (CHECK, pulse(t, 0, 9, 6, 8, 12) + pulse(t, 23, 7, 5, 10, 9)),
         PAW => (WAVE, pulse(t, 0, 6, 1, 7, 12) + pulse(t, 12, 6, 2, 8, 11)),
+        COMPUTER => return COMPUTER_KEY + (elapsed % COMPUTER_TICKS) as i32,
         TYPE => {
             let tick = (elapsed % 12) as i32;
             let press = pulse(tick % 6, 0, 3, 1, 2, 6);
@@ -70,10 +75,14 @@ enum Pose {
     Head(Head),
     Paw(i32),
     Keys(i32),
+    Computer(computer::Scene),
 }
 
 impl Pose {
     fn from_key(key: i32) -> Self {
+        if (COMPUTER_KEY..COMPUTER_KEY + COMPUTER_TICKS as i32).contains(&key) {
+            return Self::Computer(computer::Scene::new(key - COMPUTER_KEY));
+        }
         let p = key % 32;
         let mut h = Head::default();
         match key / 32 {
@@ -254,6 +263,10 @@ pub fn render(
             };
             let i = py * size + px;
             match &pose {
+                Pose::Computer(scene) => {
+                    write(i, scene.pixel(src, x, y));
+                    continue;
+                }
                 Pose::Head(head) if y < 245 && x < 307 => sample.head(head, ony, x, y),
                 Pose::Paw(lift) if x < 200 && (187..350).contains(&y) => {
                     sample.paw(ony, x, y, *lift)

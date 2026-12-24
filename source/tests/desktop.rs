@@ -185,7 +185,7 @@ fn cpu_typing() {
     a.edit(|p| p.motion.behavior.random = 2);
     let mut normal = a.get().motion.behavior;
     for _ in 0..normal.remaining {
-        normal.tick();
+        normal.tick(true);
     }
     assert_eq!(normal.state, JUMP);
     for _ in 1..JUMP_TICKS / 2 {
@@ -471,7 +471,7 @@ fn input_and_clocks() {
         );
     }
     for (i, base) in [1100u32, 1120].into_iter().enumerate() {
-        for state in WALK..=TYPE {
+        for state in WALK..=COMPUTER {
             interaction();
             let old = PETS[1 - i].get().motion.behavior;
             assert!(dispatch(base + state as u32));
@@ -484,7 +484,7 @@ fn input_and_clocks() {
             assert_eq!(PETS[1 - i].get().motion.behavior.remaining, old.remaining);
             assert!(MEETING.get().cooldown > 0);
             sim(|s| {
-                assert_eq!(s.items.len(), 13);
+                assert_eq!(s.items.len(), ACTION_COUNT);
                 for (j, (id, flags, text)) in s.items.iter().enumerate() {
                     assert_eq!(*id, base as usize + j);
                     assert!(!text.is_empty());
@@ -492,7 +492,7 @@ fn input_and_clocks() {
                 }
             });
         }
-        assert!(!dispatch(base + 13));
+        assert!(!dispatch(base + ACTION_COUNT as u32));
     }
     assert!(!dispatch(1003));
     interaction();

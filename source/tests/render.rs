@@ -119,7 +119,7 @@ fn stationary(p: &Window) {
     let other = &PETS[1 - p.get().id as usize];
     other.edit(|p| p.visible = 0);
     for state in [
-        SIT, SLEEP, STRETCH, PAW, JUMP, ALERT, TILT, BOW, LOOK, REVIEW, TYPE,
+        SIT, SLEEP, STRETCH, PAW, JUMP, ALERT, TILT, BOW, LOOK, REVIEW, TYPE, COMPUTER,
     ] {
         begin(p, state);
         render(p);
@@ -142,7 +142,10 @@ fn stationary(p: &Window) {
             assert_eq!(uploads().0 - old, usize::from(last != next.pose));
             changes += usize::from(last != next.pose);
         }
-        if matches!(state, SIT | TILT | BOW | LOOK | REVIEW | TYPE | PAW) {
+        if matches!(
+            state,
+            SIT | TILT | BOW | LOOK | REVIEW | TYPE | PAW | COMPUTER
+        ) {
             assert!(changes > 0)
         }
         let frozen = p.get();
@@ -343,6 +346,14 @@ fn cpu_gestures() {
             if n == 31 { TYPE } else { WALK }
         );
         assert_eq!(a.get().motion.behavior.state, TYPE);
+        assert_eq!(dispatch(1133), n == 31);
+        if n == 31 {
+            render(b);
+            assert_eq!(
+                (b.get().frame, b.get().pose),
+                (14, gesture::gesture_pose(COMPUTER, 0))
+            );
+        }
     }
     sim(|s| s.cpu_times = None);
     tick(1000);

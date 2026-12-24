@@ -29,6 +29,7 @@ fn gestures(api: &Codec, sprites: &Sprites<'_>, cat: usize) -> Result<Value> {
         ("look", LOOK),
         ("review", REVIEW),
         ("type", TYPE),
+        ("computer", COMPUTER),
     ] {
         let mut action = Behavior::default();
         action.begin(state);

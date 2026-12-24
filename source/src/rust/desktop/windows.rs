@@ -185,7 +185,9 @@ pub(super) fn simulate(elapsed: u32, high: bool) {
     let activity = [&a, &b].map(|pet| {
         if !active(pet) {
             motion::Activity::Frozen
-        } else if high && IMAGES[pet.id as usize].get().has_gestures() {
+        } else if !IMAGES[pet.id as usize].get().has_gestures() {
+            motion::Activity::Basic
+        } else if high {
             motion::Activity::HighCpu
         } else {
             motion::Activity::Normal

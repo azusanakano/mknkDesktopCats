@@ -17,6 +17,7 @@ pub enum Control {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
     Frozen,
+    Basic, // Single picture or walk-only sheet, without the computer pose.
     Normal,
     HighCpu,
 }
@@ -72,7 +73,9 @@ impl Motion {
                 TYPE => self.control = Control::Cpu,
                 _ => self.begin(TYPE, Control::Cpu),
             },
-            (Control::Cpu, Activity::Normal) => self.begin(WALK, Control::Automatic),
+            (Control::Cpu, Activity::Normal | Activity::Basic) => {
+                self.begin(WALK, Control::Automatic)
+            }
             _ => {}
         }
     }
@@ -95,7 +98,7 @@ impl Motion {
                 self.behavior.begin(TYPE);
                 self.control = Control::Cpu;
             } else {
-                self.behavior.tick();
+                self.behavior.tick(activity != Activity::Basic);
                 if self.behavior.elapsed == 0 {
                     self.control = Control::Automatic;
                     self.fresh = 1;
@@ -210,13 +213,14 @@ mod tests {
 
     #[test]
     fn busy_handoff_keeps_the_remainder_and_never_draws_an_extra_action() {
-        use crate::behavior::{PAW, SIT};
+        use crate::behavior::{COMPUTER, PAW, SIT};
         for (state, owner) in [
             (JUMP, Control::Automatic),
             (JUMP, Control::User),
             (PAW, Control::User),
             (SIT, Control::User),
             (TYPE, Control::User),
+            (COMPUTER, Control::User),
             (TYPE, Control::Cpu),
         ] {
             let mut a = Motion::default();

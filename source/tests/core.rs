@@ -76,7 +76,7 @@ fn behavior_trace_v1126() {
                     gesture_pose(b.state, b.elapsed) as u32,
                 ],
             );
-            b.tick();
+            b.tick(false); // Original action set for images without a mouse.
         }
     }
     assert_eq!(format!("{:x}", h.finalize()), crate::traces::BEHAVIOR);
@@ -85,6 +85,55 @@ fn raster(src: &[Pixel], side: usize, left: bool, ony: bool, pose: i32) -> Vec<P
     let mut out = vec![[0; 4]; side * side];
     render(src, side, left, ony, pose, |i, p| out[i] = p);
     out
+}
+
+#[test]
+fn computer_moves_the_mouse_then_alternates_paws_on_stationary_keys() {
+    use crate::sprites::Sprites;
+    let bytes = std::fs::read("build/assets/sprites.rle").unwrap();
+    let sprites = Sprites::parse(&bytes).unwrap();
+    let mut src = vec![[0; 4]; SIDE * SIDE];
+    for cat in 0..2 {
+        sprites
+            .decode(cat * 15 + 14, src.as_flattened_mut())
+            .unwrap();
+        let frame = |t, left| raster(&src, SIDE, left, cat == 1, gesture_pose(COMPUTER, t));
+        let start = frame(0, false);
+        assert!(start == frame(COMPUTER_TICKS - 1, false));
+        // The mouse and tail move again after the typing interlude.
+        let foreground = 310 * SIDE..340 * SIDE;
+        for tick in [23, 153] {
+            assert!(start[foreground.clone()] != frame(tick, false)[foreground.clone()]);
+        }
+        let down = frame(71, false);
+        let near = frame(73, false);
+        let far = frame(77, false);
+        // Sample the middle of each paw. The far leg passes behind the
+        // upper outline of the near paw when lifted.
+        let changes = |image: &[Pixel], x: usize| {
+            (259..268).any(|y| {
+                let i = y * SIDE + x;
+                image[i..i + 21] != down[i..i + 21]
+            })
+        };
+        assert!(changes(&near, 207) && !changes(&near, 253));
+        assert!(!changes(&far, 207) && changes(&far, 253));
+        assert!(near[foreground.clone()] == down[foreground.clone()]);
+        assert!(down[foreground.clone()] != frame(100, false)[foreground.clone()]);
+        for tick in [0, 23, 63, 77, 109, 121, 159, 199] {
+            let right = frame(tick, false);
+            let left = frame(tick, true);
+            assert!(right[349 * SIDE..].iter().all(|p| *p == [0; 4]));
+            for (i, pixel) in right.iter().enumerate() {
+                let (x, y) = (i % SIDE, i / SIDE);
+                assert_eq!(*pixel, left[y * SIDE + SIDE - 1 - x]);
+                assert!(pixel[..3].iter().all(|c| *c <= pixel[3]));
+                if x > 310 || (279..283).contains(&y) && x >= 253 {
+                    assert_eq!(*pixel, start[i], "screen or keyboard moved at ({x}, {y})");
+                }
+            }
+        }
+    }
 }
 #[test]
 fn gesture_trace_v1126() {
@@ -212,6 +261,7 @@ fn rest_frames_and_jump_bounds() {
         (LOOK, 8),
         (REVIEW, 8),
         (TYPE, 14),
+        (COMPUTER, 14),
     ] {
         b.begin(s);
         let duration = b.remaining;
@@ -221,7 +271,7 @@ fn rest_frames_and_jump_bounds() {
             for i in 0..8 {
                 assert_eq!(b.frame(i), frame)
             }
-            b.tick()
+            b.tick(true)
         }
         assert!(b.remaining > 0 && b.elapsed == 0);
         if s == SLEEP {
@@ -260,7 +310,7 @@ fn every_seed_reaches_each_action_and_walks_again() {
         let (mut seen, mut rest, mut resumed) = (0u16, 0u16, 0u16);
         for tick in 0..200000 {
             assert!(
-                (WALK..=TYPE).contains(&a.state)
+                (WALK..=COMPUTER).contains(&a.state)
                     && (1..=320).contains(&a.remaining)
                     && (0..15).contains(&a.frame(tick % 8))
             );
@@ -271,14 +321,14 @@ fn every_seed_reaches_each_action_and_walks_again() {
                 resumed |= rest;
                 rest = 0
             }
-            a.tick();
-            b.tick();
+            a.tick(true);
+            b.tick(true);
             assert_eq!(
                 (a.state, a.elapsed, a.remaining, a.random),
                 (b.state, b.elapsed, b.remaining, b.random)
             )
         }
-        assert_eq!(seen, 8191);
+        assert_eq!(seen, (1 << ACTION_COUNT) - 1);
         assert_eq!(resumed, seen & !(1 << WALK | 1 << RUN));
     }
 }

@@ -58,6 +58,8 @@ source/art_source/rest/onyankopon_green.png
 source/art_source/rest/yuri_green.png
 source/art_source/run/onyankopon_run_sheet.png
 source/art_source/run/yuri_run_sheet.png
+source/art_source/typing/desk.bgra
+source/art_source/typing/mouse.bgra
 source/art_source/typing/onyankopon.png
 source/art_source/typing/yuri.png
 source/art_source/walk/onyankopon_cycle.png
@@ -68,6 +70,7 @@ source/build.sh
 source/src/rust/behavior.rs
 source/src/rust/cat_image.rs
 source/src/rust/catalog.rs
+source/src/rust/computer.rs
 source/src/rust/desktop/cpu.rs
 source/src/rust/desktop/dialogs.rs
 source/src/rust/desktop/gallery.rs

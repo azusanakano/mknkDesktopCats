@@ -41,6 +41,23 @@ fn menu() {
     }
 }
 
+fn computer_menu() {
+    unsafe {
+        for (cat, base) in [1100, 1120].into_iter().enumerate() {
+            let choices = actions(cat, base);
+            let index = crate::behavior::COMPUTER;
+            assert_eq!(GetMenuItemID(choices, index), base + index as u32);
+            let mut text = [0; 64];
+            let n = GetMenuStringW(choices, index as u32, text.as_mut_ptr(), 64, 0x400);
+            assert_eq!(
+                String::from_utf16_lossy(&text[..n as usize]),
+                "パソコンを操作する（ネズミと一緒）"
+            );
+            assert_ne!(DestroyMenu(choices), 0);
+        }
+    }
+}
+
 fn pixels(block: &Block, count: usize) -> &[u8] {
     unsafe { std::slice::from_raw_parts(block.ptr, count * FRAME_BYTES) }
 }
@@ -305,6 +322,7 @@ fn windows_png_library_migration_and_recovery() {
     PROFILE.set(path(&settings));
     assert_eq!(load_profile(), Ok([OK, OK]));
     assert!(!settings.exists());
+    computer_menu();
     codec(dir);
     blocked_png_restore(dir);
     ini(w!("other"), w!("keep"), w!("42"));

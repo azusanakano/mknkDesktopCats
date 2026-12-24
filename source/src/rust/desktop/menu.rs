@@ -1,5 +1,6 @@
 //! Notification icon, context menu and native dialogs.
 use super::*;
+use crate::behavior::{ACTION_COUNT, COMPUTER};
 
 local!(NOTE:Tray=unsafe{core::mem::zeroed()});
 local!(TRAY_ADDED:i32=0);
@@ -152,7 +153,7 @@ fn submenu(menu: Handle, child: Handle, text: W) {
         }
     }
 }
-const ACTIONS: [W; 13] = [
+const ACTIONS: [W; ACTION_COUNT] = [
     w!("歩く"),
     w!("座る（まばたき）"),
     w!("眠る"),
@@ -166,13 +167,21 @@ const ACTIONS: [W; 13] = [
     w!("あたりを見回す"),
     w!("手元を確かめる"),
     w!("パソコンを打つ"),
+    w!("パソコンを操作する（ネズミと一緒）"),
 ];
 const BASES: [u32; 2] = [1100, 1120];
+fn action_count(cat: usize) -> usize {
+    if IMAGES[cat].get().has_gestures() {
+        ACTION_COUNT
+    } else {
+        COMPUTER as usize
+    }
+}
 pub(super) fn actions(cat: usize, base: u32) -> Handle {
     let menu = popup();
     if menu != 0 {
         let active = PETS[cat].get().motion.behavior.state;
-        for (i, text) in ACTIONS.iter().enumerate() {
+        for (i, text) in ACTIONS[..action_count(cat)].iter().enumerate() {
             item(menu, base + i as u32, *text, active == i as i32)
         }
     }
@@ -180,7 +189,7 @@ pub(super) fn actions(cat: usize, base: u32) -> Handle {
 }
 pub(super) fn dispatch(id: u32) -> bool {
     for (i, base) in BASES.into_iter().enumerate() {
-        if (base..base + ACTIONS.len() as u32).contains(&id) {
+        if (base..base + action_count(i) as u32).contains(&id) {
             begin(&PETS[i], (id - base) as i32);
             PETS[i].edit(|p| p.motion.fresh = 0);
             MEETING.edit(|m| m.cooldown = 600);
