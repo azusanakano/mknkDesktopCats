@@ -192,6 +192,7 @@ const CURRENT: u64 = 3;
 const FAILED: u64 = 4;
 const PREPARED: u64 = 1 << 48;
 static ENABLED: Local<bool> = Local::new(false);
+static RUNNING: Local<bool> = Local::new(false);
 static NEXT: Local<u64> = Local::new(0);
 #[cfg(any(windows_app, all(windows, feature = "native")))]
 static TARGET: Local<Option<install::Target>> = Local::new(None);
@@ -205,17 +206,27 @@ pub(super) fn enabled() -> bool {
     ENABLED.get()
 }
 pub(super) fn can_check() -> bool {
-    enabled() && matches!(PHASE.load(SeqCst), IDLE | CURRENT | FAILED)
+    RUNNING.get() && enabled() && matches!(PHASE.load(SeqCst), IDLE | CURRENT | FAILED)
 }
-pub(super) fn init() {
+// Read with the rest of the profile, while load_profile still has its guard.
+pub(super) fn load_preference() {
     let profile = PROFILE.get();
     ENABLED.set(
         !profile.empty()
             && unsafe { GetPrivateProfileIntW(SECTION, PREF, 1, profile.as_ptr()) != 0 },
     );
+}
+pub(super) fn init() {
+    RUNNING.set(true);
     #[cfg(any(windows_app, all(windows, feature = "native")))]
     TARGET.set(install::target());
     poll(unsafe { GetTickCount64() });
+}
+pub(super) fn begin_exit() {
+    // Freeze eligibility before profile saving or window teardown. A published
+    // file stays available to finish(), while a late completion is discarded.
+    RUNNING.set(false);
+    let _ = PHASE.compare_exchange(CHECKING, CANCELLING, SeqCst, SeqCst);
 }
 pub(super) fn status() -> Label {
     if !enabled() {
@@ -241,6 +252,9 @@ pub(super) fn status() -> Label {
 }
 
 pub(super) fn command(id: u32) -> bool {
+    if !RUNNING.get() {
+        return false;
+    }
     match id {
         TOGGLE => {
             let on = !enabled();

@@ -391,6 +391,14 @@ pub(super) fn command(id: u32) {
     if MODAL.0.replace(true) {
         return;
     }
+    if id == 1014 {
+        update::begin_exit();
+        unsafe {
+            DestroyWindow(CONTROLLER.get());
+        }
+        MODAL.set(false);
+        return;
+    }
     let handled = about(id) || update::command(id) || cat_command(id);
     MODAL.set(false);
     if handled {
@@ -422,12 +430,6 @@ pub(super) fn command(id: u32) {
             if !reset() {
                 return;
             }
-        }
-        1014 => {
-            unsafe {
-                DestroyWindow(CONTROLLER.get());
-            }
-            return;
         }
         _ => return,
     }

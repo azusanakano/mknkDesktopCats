@@ -84,6 +84,7 @@ const KEYS: [W; 11] = [
 ];
 
 pub(super) fn load_settings() {
+    update::load_preference();
     let path = PROFILE.get();
     let read = |i: usize, fallback: i32| {
         if path.empty() {

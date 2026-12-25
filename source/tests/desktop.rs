@@ -139,12 +139,17 @@ fn single_threaded_windows_scenarios() {
 }
 
 fn update_preference() {
+    load_settings();
     update::init();
     assert!(update::enabled());
     let saved = sim(|s| s.settings.clone());
     command(1201);
+    // The profile can become unavailable while a startup dialog is open.
+    load_settings();
+    let key = sim(|s| s.settings.remove("auto-update").unwrap());
     update::init();
     assert!(!update::enabled() && !update::can_check());
+    sim(|s| s.settings.insert("auto-update".into(), key));
     assert_eq!(
         sim(|s| s.settings.get("auto-update").cloned()),
         Some(b"0".to_vec())

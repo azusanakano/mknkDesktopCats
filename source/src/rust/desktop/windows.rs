@@ -502,6 +502,7 @@ pub(super) extern "win64" fn controller_proc(
             DestroyWindow(hwnd);
         },
         2 => {
+            update::begin_exit();
             unsafe {
                 KillTimer(hwnd, 1);
             }

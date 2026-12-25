@@ -840,11 +840,11 @@
   "embeddedAssetBytesVerified": 11522893,
   "premultipliedPixelsChecked": 11198750,
   "generatedAssetsSha256": "47f7fb5392292fa0979a44b15cdf25af079d8c764746d62665fbbe77f33d2edc",
-  "sourceSha256": "81e828c254312796db559fcacabc6d2639bc7eaf0a8d761549934685c7f0f3da",
+  "sourceSha256": "e44d3af77dd81ed0f67a11822cc95b60c41382cd39fdc70a590bb4c82e5ef3e5",
   "result": "PASS",
   "version": "2.3.0",
   "exeBytes": 12034560,
-  "exeSha256": "e130fe7fd19eac9677d1a7bbdfc6b647b4f31ec45cd7f1918252756dbf4a6b97",
+  "exeSha256": "f3541bbdcd460eadf4e6c150e13d3158fe109a95daa3e46bc264b740f951f032",
   "versionInformation": {
     "result": "PASS",
     "productVersion": "2.3.0",

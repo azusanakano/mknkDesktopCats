@@ -97,6 +97,19 @@ fn check_running_copy(signed: bool) {
         assert!(failed.is_err());
         assert_eq!(fs::read(&exe).unwrap(), on_disk);
         assert!(!temp.exists() && !backup.exists());
+        // A worker finishing while WM_DESTROY saves the profile is too late.
+        ENABLED.set(true);
+        RUNNING.set(true);
+        PHASE.store(CHECKING, SeqCst);
+        begin_exit();
+        publish(Ok(Some((
+            release,
+            install::prepare(&target, release, &mut bytes).unwrap(),
+        ))));
+        assert!(stop().is_none());
+        assert!(!can_check());
+        assert!(!temp.exists());
+        assert_eq!(fs::read(&exe).unwrap(), on_disk);
         let pending = if signed {
             let record = fs::read("../update.txt").unwrap();
             let fetch = |file, buf: &mut [u8]| {
@@ -117,11 +130,13 @@ fn check_running_copy(signed: bool) {
         };
         assert_eq!(fs::read(&exe).unwrap(), on_disk);
         ENABLED.set(true);
+        RUNNING.set(true);
         TARGET.set(Some(target));
         PHASE.store(CHECKING, SeqCst);
         publish(Ok(Some(pending)));
         assert!(!can_check());
         assert!(String::from_utf16_lossy(status().units()).contains(env!("CATS_VERSION")));
+        begin_exit();
         finish();
         assert_eq!(fs::read(&exe).unwrap(), bytes);
         return;
