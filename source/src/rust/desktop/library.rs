@@ -3,7 +3,7 @@
 use super::*;
 use crate::behavior::{WALK, supports_action};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
 pub(super) struct Source {
     pub origin: u16,
@@ -48,7 +48,7 @@ impl Image {
         }
     }
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
 pub(super) struct Saved {
     pub name: Name,
@@ -87,7 +87,7 @@ fn normalized(raw: Name) -> Option<Name> {
 pub(super) fn load_names() {
     for cat in 0..2 {
         NAMES[cat].set(
-            read_record(SECTION, NAME_KEYS[cat])
+            read_record(&PROFILE.get(), SECTION, NAME_KEYS[cat])
                 .ok()
                 .flatten()
                 .and_then(normalized)
@@ -103,9 +103,7 @@ pub(super) fn publish(cat: usize, name: Name) {
             SetWindowTextW(hwnd, current(cat).as_ptr());
         }
     }
-    if TRAY_ADDED.get() != 0 {
-        refresh_tip()
-    }
+    refresh_tip();
 }
 pub(super) fn rename(cat: usize, text: &[u16]) -> i32 {
     let Some(name) = crate::text::name(text) else {
@@ -121,22 +119,30 @@ pub(super) fn rename(cat: usize, text: &[u16]) -> i32 {
     OK
 }
 
+// Interpret missing and damaged slots identically at startup and on a write.
+fn read_slot(path: &Path, slot: usize) -> Saved {
+    let key = number(slot as i32 + 1);
+    let result = read_record::<Saved>(path, SAVED, key.as_ptr());
+    if let Ok(None) = result {
+        return Saved::default();
+    }
+    if let Ok(Some(s)) = result
+        && s.source.valid()
+        && let Some(name) = normalized(s.name)
+        && !name.empty()
+    {
+        return Saved { name, ..s };
+    }
+    Saved {
+        name: Name::from(wide!("読み込み不可")),
+        source: Source { origin: 2, file: 0 },
+    }
+}
+
 pub(super) fn load_library() {
+    let path = PROFILE.get();
     for (slot, item) in LIBRARY.iter().enumerate() {
-        let key = number(slot as i32 + 1);
-        let result = read_record::<Saved>(SAVED, key.as_ptr());
-        let invalid = Saved {
-            name: Name::from(wide!("読み込み不可")),
-            source: Source { origin: 2, file: 0 },
-        };
-        item.set(match result {
-            Ok(None) => Saved::default(),
-            Ok(Some(s)) if s.source.valid() => match normalized(s.name) {
-                Some(name) if !name.empty() => Saved { name, ..s },
-                _ => invalid,
-            },
-            _ => invalid,
-        });
+        item.set(read_slot(&path, slot));
     }
 }
 #[derive(Clone, Copy)]
@@ -169,7 +175,13 @@ impl Target {
             Self::Slot(slot) => LIBRARY[slot].get().source.file,
         }
     }
-    fn write(self, path: W, data: &Saved) -> bool {
+    fn slot(self) -> Option<usize> {
+        match self {
+            Self::Slot(i) => Some(i),
+            Self::Live(_) => None,
+        }
+    }
+    fn write(self, path: &Path, data: &Saved) -> bool {
         match self {
             Self::Live(i) => {
                 write_record(path, SECTION, NAME_KEYS[i], &data.name)
@@ -178,7 +190,9 @@ impl Target {
             Self::Slot(i) => {
                 let key = number(i as i32 + 1);
                 if data.name.empty() {
-                    unsafe { WritePrivateProfileStringW(SAVED, key.as_ptr(), null(), path) != 0 }
+                    unsafe {
+                        WritePrivateProfileStringW(SAVED, key.as_ptr(), null(), path.as_ptr()) != 0
+                    }
                 } else {
                     write_record(path, SAVED, key.as_ptr(), data)
                 }
@@ -206,7 +220,7 @@ pub(super) fn restore(cat: usize) -> i32 {
     if PROFILE.get().empty() {
         return OK;
     }
-    let saved = match read_record::<Source>(SECTION, IMAGE_KEYS[cat]) {
+    let saved = match read_record::<Source>(&PROFILE.get(), SECTION, IMAGE_KEYS[cat]) {
         Ok(v) => v,
         Err(_) => return READ_ERROR,
     };
@@ -235,6 +249,7 @@ pub(super) fn restore(cat: usize) -> i32 {
 }
 
 pub(super) const IMAGE_CHANGED: i32 = -5;
+pub(super) const SLOT_CHANGED: i32 = -6;
 // Built-in frames are immutable. For external images, keep the full sheet ID.
 #[derive(Clone, Copy)]
 pub(super) enum Snapshot {
@@ -261,11 +276,38 @@ fn install(cat: usize, image: Image, name: Name) {
     publish(cat, name);
 }
 
-fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Snapshot>) -> i32 {
-    if PROFILE.get().empty() {
+// The slot record and the image can change independently.
+#[derive(Default)]
+struct Checks {
+    source_slot: Option<usize>,
+    image: Option<Snapshot>,
+}
+
+impl Checks {
+    fn verify_slot(&self, target: Target, path: &Path) -> Result<(), i32> {
+        // The slot is the destination for save/delete and the source for selection.
+        let Some(i) = target.slot().or(self.source_slot) else {
+            return Ok(());
+        };
+        // Release read sharing before the caller writes the staged INI.
+        let _guard = open_profile(path).map_err(|_| SAVE_ERROR)?;
+        if read_slot(path, i) != LIBRARY[i].get() {
+            return Err(SLOT_CHANGED);
+        }
+        Ok(())
+    }
+}
+
+fn store(target: Target, name: Name, origin: u16, input: W, checks: Checks) -> i32 {
+    let profile = PROFILE.get();
+    if profile.empty() {
         return SAVE_ERROR;
     }
-    let expected_id = match expected {
+    // Check before touching either PNG, then check the exact INI copy we edit.
+    if let Err(status) = checks.verify_slot(target, &profile) {
+        return status;
+    }
+    let expected_id = match checks.image {
         Some(Snapshot::Png(id)) if !input.is_null() => Some(id),
         Some(Snapshot::Builtin(cat)) if input.is_null() && cat == origin => None,
         Some(_) => return IMAGE_CHANGED,
@@ -279,10 +321,19 @@ fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Sna
     };
     let source = Source { origin, file };
     let record = Saved { name, source };
-    let commit_selector = || commit(|path| target.write(path, &record));
+    let mut save_error = SAVE_ERROR;
+    let mut commit_selector = || {
+        commit(|path| {
+            if let Err(status) = checks.verify_slot(target, path) {
+                save_error = status;
+                return false;
+            }
+            target.write(path, &record)
+        })
+    };
     let decoded = if input.is_null() {
         if !commit_selector() {
-            return SAVE_ERROR;
+            return save_error;
         }
         None
     } else {
@@ -295,6 +346,7 @@ fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Sna
             commit_selector,
         ) {
             Ok(image) => Some(image),
+            Err(SAVE_ERROR) => return save_error,
             Err(MISSING) => return READ_ERROR,
             Err(status) => return status,
         }
@@ -313,7 +365,13 @@ fn store(target: Target, name: Name, origin: u16, input: W, expected: Option<Sna
     OK
 }
 pub(super) fn set_image(cat: usize, path: W) -> i32 {
-    store(Target::Live(cat), NAMES[cat].get(), cat as u16, path, None)
+    store(
+        Target::Live(cat),
+        NAMES[cat].get(),
+        cat as u16,
+        path,
+        Checks::default(),
+    )
 }
 fn copy_record(from: Target, to: Target, data: Saved, expected: Option<Snapshot>) -> i32 {
     if data.name.empty() {
@@ -332,7 +390,10 @@ fn copy_record(from: Target, to: Target, data: Saved, expected: Option<Snapshot>
         } else {
             path.as_ptr()
         },
-        expected,
+        Checks {
+            source_slot: from.slot(),
+            image: expected,
+        },
     )
 }
 pub(super) fn save_slot(slot: usize, cat: usize) -> i32 {
@@ -359,5 +420,11 @@ pub(super) fn delete(slot: usize) -> i32 {
     if LIBRARY[slot].get().name.empty() {
         return MISSING;
     }
-    store(Target::Slot(slot), Name::default(), 0, null(), None)
+    store(
+        Target::Slot(slot),
+        Name::default(),
+        0,
+        null(),
+        Checks::default(),
+    )
 }

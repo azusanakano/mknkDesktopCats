@@ -220,6 +220,46 @@ fn check_and_preview_reject_changes_before_and_during_processing() -> Result<()>
     Ok(())
 }
 
+#[test]
+fn changed_frame_cannot_be_published_with_an_earlier_stamp() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let sources = inputs(root, true)?;
+    let hashes = generated(root)?;
+    let frame = root.join("source/build/assets/walk/yuri_walk_08.png");
+    let original = read(&frame)?;
+    let report = root.join("preview/asset-report.json");
+    write(&report, b"previous")?;
+    let paths = [
+        "preview/asset-report.json",
+        "preview/walk_frames/yuri_walk_08.png",
+        VIEWER,
+        VIDEO,
+        PREVIEW_RECORD,
+    ];
+    let before = paths
+        .iter()
+        .map(|p| read(root.join(p)))
+        .collect::<Result<Vec<_>>>()?;
+    // A concurrent build replaces one frame after the final check.
+    write(&frame, b"new frame")?;
+    let publish = || publish_preview(root, &sources, &hashes, b"html", b"video");
+    let error = publish().expect_err("published an unchecked frame");
+    assert!(error.to_string().contains("yuri_walk_08.png"), "{error:#}");
+    for (path, previous) in paths.into_iter().zip(before) {
+        assert_eq!(read(root.join(path))?, previous, "{path}");
+    }
+    write(frame, original)?;
+    publish()?;
+    assert_eq!(read(root.join(VIEWER))?, b"html");
+    assert_eq!(read(root.join(VIDEO))?, b"video");
+    assert_eq!(
+        json_file(root.join(PREVIEW_RECORD))?["assets"],
+        asset_stamp(root)?
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn locked_preview_rolls_back_changed_and_new_files() -> Result<()> {
@@ -237,7 +277,8 @@ fn locked_preview_rolls_back_changed_and_new_files() -> Result<()> {
         .read(true)
         .share_mode(3)
         .open(&video)?;
-    let update = || publish_preview(root, "inputs", "assets", b"html", b"video");
+    let hashes = generated(root)?;
+    let update = || publish_preview(root, "inputs", &hashes, b"html", b"video");
     let error = update().unwrap_err();
     assert!(error.to_string().contains("walk-preview.mp4"), "{error:#}");
     assert_eq!(read(&report)?, b"previous");
@@ -310,6 +351,54 @@ fn blocked_manifest_preserves_archive() -> Result<()> {
     fs::create_dir(root.join(MANIFEST))?;
     assert!(build_fixture(root).is_err());
     assert_eq!(read(root.join(ARCHIVE))?, b"old archive");
+    Ok(())
+}
+
+#[test]
+fn reject_tool_built_in_another_checkout() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let compiled = dir.path().join("first");
+    let selected = dir.path().join("second");
+    fs::create_dir_all(compiled.join("tools"))?;
+    fs::create_dir(&selected)?;
+    check_source_dir(&compiled, &compiled)?;
+    check_source_dir(&compiled, &compiled.join("tools/.."))?;
+    let error = check_source_dir(&compiled, &selected).expect_err("accepted another checkout");
+    assert!(error.to_string().contains("CARGO_TARGET_DIR"));
+    assert!(check_source_dir(&dir.path().join("missing"), &selected).is_err());
+    Ok(())
+}
+
+#[test]
+fn paired_outputs_need_distinct_destinations() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path().join("movie.mp4");
+    fs::create_dir(dir.path().join("sub"))?;
+    let mut aliases = vec![output.clone(), dir.path().join("sub/../movie.mp4")];
+    if cfg!(windows) {
+        aliases.push(dir.path().join("MOVIE.mp4"));
+    }
+    for path in aliases {
+        for existing in [false, true] {
+            if existing {
+                write(&output, b"previous")?;
+            }
+            let mut video = NamedTempFile::new_in(dir.path())?;
+            video.write_all(b"video")?;
+            let result = publish_pair(video.into_temp_path(), &output, &path, "sample");
+            assert!(
+                result.is_err(),
+                "accepted duplicate output {}",
+                path.display()
+            );
+            if existing {
+                assert_eq!(read(&output)?, b"previous");
+                fs::remove_file(&output)?;
+            } else {
+                assert!(!output.exists());
+            }
+        }
+    }
     Ok(())
 }
 

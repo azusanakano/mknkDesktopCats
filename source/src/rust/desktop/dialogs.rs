@@ -38,7 +38,7 @@ extern "win64" fn name_proc(dialog: Handle, msg: u32, wp: usize, lp: isize) -> i
             SetDlgItemTextW(dialog, 102, hint.as_ptr());
             SendDlgItemMessageW(dialog, 100, 0xc5, 24, 0);
             SetDlgItemTextW(dialog, 100, current(cat).as_ptr());
-        } else if msg == CLOSE || (msg == COMMAND && id == 2) {
+        } else if msg == CLOSE || (msg == COMMAND && (id == 2 || READY.get() == 0)) {
             EndDialog(dialog, 2);
         } else if msg == COMMAND && id == 1 {
             let cat = GetWindowLongPtrW(dialog, USER_DATA) as usize;
@@ -85,7 +85,9 @@ fn change_image(cat: usize, reset: bool) {
     } else if reset {
         set_image(cat, null())
     } else {
+        // The picker runs a nested message loop. Shutdown can finish before it returns.
         match png::choose(cat, &mut file) {
+            _ if READY.get() == 0 => return,
             MISSING => return,
             OK => set_image(cat, file.as_ptr()),
             _ => READ_ERROR,
@@ -127,7 +129,7 @@ fn confirm(slot: usize, replacement: Option<Name>) -> bool {
             false,
         );
     }
-    message(CONTROLLER.get(), text.as_ptr(), LIB_TITLE, 4 | 0x100) == 6
+    message(CONTROLLER.get(), text.as_ptr(), LIB_TITLE, 4 | 0x100) == 6 && READY.get() != 0
 }
 fn library_command(id: u32, snapshot: Option<Snapshot>) {
     let slot = (id - SAVE) as usize % SLOTS;
@@ -155,7 +157,11 @@ fn library_command(id: u32, snapshot: Option<Snapshot>) {
     };
     if result <= 0 {
         tell(
-            if result == IMAGE_CHANGED && id < LOAD {
+            if result == SLOT_CHANGED {
+                w!(
+                    "保存枠の情報が変わったため、操作を中止しました。アプリを再起動して、保存した猫を確認してください。"
+                )
+            } else if result == IMAGE_CHANGED && id < LOAD {
                 w!(
                     "表示中の猫の画像ファイルが変わったため、保存を中止しました。「猫の画像を変更」から画像を選び直してください。"
                 )

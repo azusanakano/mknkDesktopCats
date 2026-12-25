@@ -210,6 +210,7 @@ pub(super) fn destroy_surface(pet: &Window) {
     pet.edit(|p| {
         p.cache = null_mut();
         p.surface = Surface::default();
+        p.presented_side = 0;
         p.rendered = 0;
     });
 }
@@ -239,6 +240,37 @@ pub(super) fn resize(index: i32) -> bool {
         clamp(pet);
     }
     true
+}
+
+// A DIB is scratch space. A failed upload, or a resize before the first
+// paint, can leave it different from the layer that still receives clicks.
+// Keep the last accepted silhouette out of Pet so copying Pet stays cheap.
+fn hit_mask(cat: usize) -> &'static [Cell<bool>] {
+    const MAX: usize = SIZES[2] as usize;
+    static MASKS: [Local<[bool; MAX * MAX]>; 2] = [const { Local::new([false; MAX * MAX]) }; 2];
+    let cells: &Cell<[bool]> = &MASKS[cat].0;
+    cells.as_slice_of_cells()
+}
+
+impl Pet {
+    fn remember_mask(&mut self) {
+        let side = self.surface.side as usize;
+        // SAFETY: the installed DIB was fully initialized for this upload.
+        // No Windows calls occur while borrowing its pixels.
+        let pixels =
+            unsafe { slice::from_raw_parts(self.surface.pixels.cast::<Pixel>(), side * side) };
+        for (hit, pixel) in hit_mask(self.id as usize).iter().zip(pixels) {
+            hit.set(pixel[3] >= crate::cat_image::VISIBLE_ALPHA);
+        }
+        self.presented_side = self.surface.side;
+    }
+
+    pub(super) fn covers(&self, x: i32, y: i32) -> bool {
+        let side = self.presented_side;
+        (0..side).contains(&x)
+            && (0..side).contains(&y)
+            && hit_mask(self.id as usize)[(y * side + x) as usize].get()
+    }
 }
 
 pub(super) fn render(pet: &Window) {
@@ -312,9 +344,16 @@ pub(super) fn render(pet: &Window) {
             )
         }
     };
+    // A synchronous callback may have replaced the drawing surface.
+    if pet.get().surface.pixels != p.surface.pixels {
+        return;
+    }
     pet.edit(|p| {
         p.rendered = i32::from(ok != 0);
         if ok != 0 {
+            if !same {
+                p.remember_mask();
+            }
             p.position = dest;
             p.frame = frame as i32;
             p.pose = pose;

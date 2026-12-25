@@ -142,8 +142,31 @@ fn check(v: &str) -> Result<()> {
     Ok(())
 }
 
+// A shared Cargo target directory can reuse a tool compiled in a different
+// checkout. Its embedded inputs belong to that checkout, even after chdir.
+fn check_source_dir(compiled: &Path, selected: &Path) -> Result<()> {
+    if compiled == selected {
+        return Ok(());
+    }
+    let same = matches!(
+        (compiled.canonicalize(), selected.canonicalize()),
+        (Ok(a), Ok(b)) if a == b
+    );
+    ensure!(
+        same,
+        "cats-tools was built for {} but Cargo selected {}. Use a separate CARGO_TARGET_DIR for each checkout.",
+        compiled.display(),
+        selected.display()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    env::set_current_dir(env!("CARGO_MANIFEST_DIR"))?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(selected) = env::var_os("CARGO_MANIFEST_DIR") {
+        check_source_dir(source, Path::new(&selected))?;
+    }
+    env::set_current_dir(source)?;
     let v = version()?;
     let args: Vec<_> = env::args().skip(1).collect();
     match args

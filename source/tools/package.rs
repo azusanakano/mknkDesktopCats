@@ -71,6 +71,10 @@ fn asset_hash(name: &str, data: &[u8]) -> Result<String> {
     }
     Ok(sha(data))
 }
+fn verify_copy(name: &str, data: &[u8], expected: &str) -> Result<()> {
+    ensure!(asset_hash(name, data)? == expected, "stale copy of {name}");
+    Ok(())
+}
 fn generated(root: &Path) -> Result<Assets> {
     let dir = root.join("source").join(assets::ASSETS);
     let mut names: BTreeSet<_> = copies().into_values().collect();
@@ -164,20 +168,21 @@ pub struct VerifiedBuild {
 }
 
 impl VerifiedBuild {
-    pub fn ensure_current(&self, root: &Path) -> Result<()> {
+    pub fn ensure_current(&self, root: &Path) -> Result<Assets> {
         ensure!(
             inputs(root, true)? == self.sources,
             "sources changed during processing"
         );
+        let hashes = generated(root)?;
         ensure!(
-            asset_stamp(root)? == self.assets,
+            stamp(&hashes)? == self.assets,
             "assets changed during processing"
         );
         ensure!(
             read(root.join("source/dist").join(EXE))? == self.exe,
             "EXE changed during processing, run build again"
         );
-        Ok(())
+        Ok(hashes)
     }
 }
 
@@ -216,8 +221,8 @@ pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
     viewer::build(api, v, &html)?;
     video::build(api, v, &video, None)?;
     let (html, video) = (read(html)?, read(video)?);
-    build.ensure_current(root)?;
-    publish_preview(root, &build.sources, &build.assets, &html, &video)?;
+    let hashes = build.ensure_current(root)?;
+    publish_preview(root, &build.sources, &hashes, &html, &video)?;
     println!("{}", root.join(VIDEO).display());
     Ok(())
 }
@@ -225,7 +230,7 @@ pub fn preview(api: &codec::Codec, v: &str) -> Result<()> {
 fn publish_preview(
     root: &Path,
     sources: &str,
-    assets: &str,
+    hashes: &Assets,
     html: &[u8],
     video: &[u8],
 ) -> Result<()> {
@@ -233,14 +238,18 @@ fn publish_preview(
     update_together(|files| {
         for (name, source) in copies() {
             if name.starts_with("preview/") {
-                files.write(root.join(name), read(built.join(source))?)?;
+                // Check the bytes we actually publish, even if another
+                // build replaced the source since ensure_current.
+                let data = read(built.join(&source))?;
+                verify_copy(&name, &data, &hashes[&source])?;
+                files.write(root.join(name), data)?;
             }
         }
         files.write(root.join(VIEWER), html)?;
         files.write(root.join(VIDEO), video)?;
         files.write(
             root.join(PREVIEW_RECORD),
-            preview_record(sources, assets, html, video),
+            preview_record(sources, &stamp(hashes)?, html, video),
         )
     })
 }
@@ -360,11 +369,42 @@ fn update_together(update: impl FnOnce(&mut Updates) -> Result<()>) -> Result<()
     Err(error)
 }
 
-fn publish(tmp: NamedTempFile, output: &Path, manifest: &Path, bytes: &str) -> Result<()> {
+// Resolve directory aliases even when the intended file does not exist yet.
+fn destination(path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if path.try_exists()? {
+        return Ok(path.canonicalize()?);
+    }
+    let parent = path.parent().context("missing output directory")?;
+    if parent.try_exists()? {
+        return Ok(parent
+            .canonicalize()?
+            .join(path.file_name().context("missing filename")?));
+    }
+    Ok(path)
+}
+
+// Install the related file first and restore it if the final move fails.
+// The primary output may be a large movie or ZIP. Keep it on disk.
+pub(super) fn publish_pair(
+    tmp: tempfile::TempPath,
+    output: &Path,
+    related: &Path,
+    bytes: impl AsRef<[u8]>,
+) -> Result<()> {
+    let a = destination(output)?;
+    let b = destination(related)?;
+    let same = a == b
+        || cfg!(windows)
+            && a.to_string_lossy().to_uppercase() == b.to_string_lossy().to_uppercase();
+    ensure!(
+        !same,
+        "outputs must be different files: {}",
+        output.display()
+    );
     update_together(|files| {
-        files.write(manifest, bytes)?;
-        let (_file, path) = tmp.into_parts();
-        persist(path, output)
+        files.write(related, bytes)?;
+        persist(tmp, output)
     })
 }
 
@@ -400,10 +440,7 @@ fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
         let data = release_file(&root, name)?;
         check_entry(name, &data, v, &reference, companion_sha)?;
         if let Some(built) = copies.remove(name) {
-            ensure!(
-                asset_hash(name, &data)? == hashes[&built],
-                "stale copy of {name}"
-            );
+            verify_copy(name, &data, &hashes[&built])?;
         }
         ensure!(
             entries.insert(name, sha(&data)).is_none(),
@@ -448,7 +485,12 @@ fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
     zip.finish()?;
     entries.insert(MANIFEST, sha(&manifest));
     check_archive(tmp.path(), &prefix, &entries)?;
-    publish(tmp, &output, &root.join(MANIFEST), &manifest)?;
+    publish_pair(
+        tmp.into_temp_path(),
+        &output,
+        &root.join(MANIFEST),
+        &manifest,
+    )?;
     println!(
         "{} files verified, SHA-256 {}  {}",
         entries.len(),

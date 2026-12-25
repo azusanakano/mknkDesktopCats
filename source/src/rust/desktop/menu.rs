@@ -2,10 +2,6 @@
 use super::*;
 use crate::behavior::{ACTION_COUNT, supports_action};
 
-local!(NOTE:Tray=unsafe{core::mem::zeroed()});
-local!(TRAY_ADDED:i32=0);
-static PENDING: Local<bool> = Local::new(false);
-static RETRY: Local<u32> = Local::new(0);
 const SAVE: u32 = 1400;
 const LOAD: u32 = SAVE + 2 * SLOTS as u32;
 const DELETE: u32 = LOAD + 2 * SLOTS as u32;
@@ -49,19 +45,26 @@ fn title(menu: bool) -> Label {
     s.push(wide!(concat!("  v", env!("CATS_VERSION"))), false);
     s
 }
-pub(super) fn refresh_tip() {
-    RETRY.set(0);
-    NOTE.edit(|t| t.tip = title(false).0);
-    PENDING.set(unsafe { Shell_NotifyIconW(1, NOTE.ptr()) == 0 });
+
+const NIM_ADD: u32 = 0;
+const NIM_MODIFY: u32 = 1;
+const NIM_DELETE: u32 = 2;
+const RETRY_MS: u32 = 5000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrayState {
+    Off,
+    Active,
+    Retry(u32),
 }
-pub(super) fn add_tray() {
-    RETRY.set(0);
-    PENDING.set(false);
+static TRAY_STATE: Local<TrayState> = Local::new(TrayState::Off);
+
+fn notify(op: u32) -> bool {
     let mut icon = SMALL_ICON.get();
     if icon == 0 {
         icon = unsafe { LoadIconW(INSTANCE.get(), ICON) }
     }
-    NOTE.set(Tray {
+    let mut note = Tray {
         bytes: size_of::<Tray>() as u32,
         owner: CONTROLLER.get(),
         id: 1,
@@ -70,24 +73,44 @@ pub(super) fn add_tray() {
         icon,
         tip: title(false).0,
         rest: [0; 680],
+    };
+    unsafe { Shell_NotifyIconW(op, &mut note) != 0 }
+}
+
+pub(super) fn refresh_tip() {
+    // Pending retries pick up the latest names without resetting the timer.
+    if TRAY_STATE.get() == TrayState::Active && !notify(NIM_MODIFY) {
+        TRAY_STATE.set(TrayState::Retry(0));
+    }
+}
+
+pub(super) fn add_tray() {
+    TRAY_STATE.set(if notify(NIM_ADD) {
+        TrayState::Active
+    } else {
+        TrayState::Retry(0)
     });
-    TRAY_ADDED.set(i32::from(unsafe { Shell_NotifyIconW(0, NOTE.ptr()) } != 0));
 }
+
 pub(super) fn retry_tray(ms: u32) {
-    let added = TRAY_ADDED.get() != 0;
-    if CONTROLLER.get() == 0 || (added && !PENDING.get()) {
+    let TrayState::Retry(elapsed) = TRAY_STATE.get() else {
         return;
-    }
-    RETRY.set(RETRY.get() + ms);
-    if RETRY.get() >= 5000 {
-        if added { refresh_tip() } else { add_tray() }
+    };
+    let elapsed = elapsed.saturating_add(ms);
+    if elapsed < RETRY_MS {
+        TRAY_STATE.set(TrayState::Retry(elapsed));
+    } else if notify(NIM_MODIFY) {
+        // A failed add can mean the shell already has this icon.
+        TRAY_STATE.set(TrayState::Active);
+    } else {
+        // A failed update can mean the shell lost the icon.
+        add_tray();
     }
 }
+
 pub(super) fn remove_tray() {
-    if TRAY_ADDED.0.replace(0) != 0 {
-        unsafe {
-            Shell_NotifyIconW(2, NOTE.ptr());
-        }
+    if TRAY_STATE.0.replace(TrayState::Off) != TrayState::Off {
+        notify(NIM_DELETE);
     }
 }
 
@@ -382,12 +405,7 @@ pub(super) fn command(id: u32) {
                 tell(w!("自動起動の設定を変更できませんでした。"), PRODUCT)
             }
         }
-        1012 => {
-            SETTINGS.edit(|s| s.auto_hide ^= 1);
-            if SETTINGS.get().auto_hide == 0 {
-                HIDDEN.set(0)
-            }
-        }
+        1012 => SETTINGS.edit(|s| s.auto_hide ^= 1),
         1013 => {
             if !reset() {
                 return;

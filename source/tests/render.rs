@@ -63,6 +63,62 @@ fn picture(p: &Window) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(p.get().surface.pixels, (size() * size() * 4) as usize) }
         .to_vec()
 }
+fn hit_after_upload_failure() {
+    let pet = &PETS[0];
+    let hwnd = pet.get().hwnd;
+    let left = -370;
+    let top = -60;
+    let probe = |x: i32, y: i32| {
+        let lp = u32::from((left + x) as u16) | (u32::from((top + y) as u16) << 16);
+        pet_proc(hwnd, 0x84, 0, lp as isize)
+    };
+    pet.edit(|p| {
+        p.motion.x = left;
+        p.motion.base_y = top;
+        p.motion.love_ticks = 0;
+    });
+    let x = size() / 2;
+    begin(pet, SIT);
+    render(pet);
+    assert_eq!(probe(x, x), 1);
+    for (px, py) in [(0, 0), (-1, x), (x, -1), (size(), x), (x, size())] {
+        assert_eq!(probe(px, py), -1);
+    }
+    fail("rect", 1);
+    assert_eq!(probe(x, x), 1);
+
+    // The heart toggles an otherwise clear pixel. The shell still shows
+    // the previous frame until a new bitmap has been accepted.
+    for (ticks, old, new) in [(70, -1, 1), (0, 1, -1)] {
+        assert_eq!(probe(x, 12), old);
+        let (uploads_before, moves) = uploads();
+        pet.edit(|p| p.motion.love_ticks = ticks);
+        fail("upload", 1);
+        render(pet);
+        assert_eq!(uploads(), (uploads_before, moves));
+        assert_eq!(probe(x, 12), old, "used pixels from an unpublished frame");
+        SETTINGS.edit(|s| s.through = 1);
+        assert_eq!(probe(x, x), -1);
+        SETTINGS.edit(|s| s.through = 0);
+        render(pet);
+        render(pet);
+        assert_eq!(probe(x, 12), new);
+        assert_eq!(uploads(), (uploads_before + 1, moves));
+    }
+
+    // A new DIB has no initialized pixels yet. Even after an upload
+    // failure the old layer and its original dimensions are still valid.
+    assert!(resize(0));
+    assert_eq!(probe(x, x), 1);
+    fail("upload", 1);
+    render(pet);
+    assert_eq!(pet.get().presented_side, 224);
+    assert_eq!(probe(x, x), 1);
+    render(pet);
+    assert_eq!(pet.get().presented_side, 176);
+    assert!(resize(1));
+}
+
 fn moving(p: &Window, cat: usize) {
     for direction in [-1, 1] {
         for speed in 0..3 {
@@ -181,6 +237,59 @@ fn stationary(p: &Window) {
     }
     other.edit(|p| p.visible = 1);
 }
+// Modal calls can run the controller's shutdown handler before returning.
+fn late_dialog_results() {
+    let before = sim(|s| s.settings.clone());
+    let live = IMAGES[0].get().pixels;
+    let saved = LIBRARY[4].get().name;
+    for (id, failure) in [
+        (1300, "exit-picker"),
+        (1416, "exit-confirm"),
+        (1452, "exit-confirm"),
+        (1310, "exit-name"),
+    ] {
+        let (dialogs, messages) = sim(|s| (s.dialogs.len(), s.messages.len()));
+        fail(failure, 1);
+        command(id);
+        assert_eq!(READY.get(), 0);
+        READY.set(1);
+        assert_eq!(
+            IMAGES[0].get().pixels,
+            live,
+            "installed image after shutdown"
+        );
+        assert_eq!(LIBRARY[4].get().name, saved, "changed slot after shutdown");
+        sim(|s| {
+            assert!(s.failure.is_none() && s.stage.is_none());
+            assert_eq!(s.settings, before);
+            assert_eq!(s.dialogs.len(), dialogs + usize::from(id == 1310));
+            assert_eq!(
+                s.messages.len(),
+                messages + usize::from(failure == "exit-confirm")
+            );
+        });
+    }
+}
+
+fn slot_changed_during_copy() {
+    let before = sim(|s| s.settings.clone());
+    fail("lock-stage", 1);
+    assert_eq!(save_slot(8, 1), SAVE_ERROR);
+    sim(|s| {
+        assert!(s.failure.is_none() && s.stage.is_none());
+        assert_eq!(s.settings, before);
+    });
+    fail("slot-created", 1);
+    command(1408); // Slot 9 becomes occupied after the menu's initial check.
+    assert!(LIBRARY[8].get().name.empty(), "published a stale save");
+    sim(|s| {
+        assert!(s.failure.is_none() && s.stage.is_none());
+        assert!(s.messages.last().unwrap().1.contains("保存枠"));
+        assert_eq!(s.settings.remove("9").unwrap(), before["5"]);
+        assert_eq!(s.settings, before);
+    });
+}
+
 fn gallery_and_png() {
     let [a, b] = &PETS;
     SETTINGS.edit(|s| s.paused = 1);
@@ -240,6 +349,8 @@ fn gallery_and_png() {
     assert_eq!(rename(0, wide!("雪&あめ🐾")), OK);
     command(1404);
     command(1422); // slots 5 and 11, two distinct origins
+    late_dialog_results();
+    slot_changed_during_copy();
     command(1302);
     assert_eq!(IMAGES[0].get().count, 0);
     begin(a, SIT);
@@ -434,7 +545,18 @@ pub(super) fn scenarios() {
             p.edit(|p| p.hwnd = cat + 1);
             assert!(create_surface(p, size()));
             check_cache(p);
+            if index == 0 {
+                assert!(!p.get().covers(size() / 2, size() / 2));
+            }
             render(p);
+            let layer = p.get();
+            let width = size() as usize;
+            for (i, pixel) in picture(p).chunks_exact(4).enumerate() {
+                assert_eq!(
+                    layer.covers((i % width) as i32, (i / width) as i32),
+                    pixel[3] >= 20
+                );
+            }
             let n = uploads();
             for _ in 0..100 {
                 render(p)
@@ -465,6 +587,7 @@ pub(super) fn scenarios() {
         }
     }
     assert!(resize(1));
+    hit_after_upload_failure();
     let a = &PETS[0];
     begin(a, WALK);
     render(a);

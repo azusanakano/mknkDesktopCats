@@ -2,6 +2,7 @@
 //! GDI+ supplies straight BGRA. The layer cache expects premultiplied BGRA.
 use crate::{gesture::Pixel, sprites::SIDE};
 
+pub(crate) const VISIBLE_ALPHA: u8 = 20;
 const FRAME: usize = SIDE * SIDE;
 const BAD_IMAGE: i32 = -1;
 const BAD_ALPHA: i32 = -2;
@@ -60,7 +61,7 @@ pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) 
                 if p[3] < 8 {
                     clear += 1;
                 }
-                if p[3] >= 20 {
+                if p[3] >= VISIBLE_ALPHA {
                     visible += 1;
                     left = left.min(x);
                     top = top.min(y);
@@ -132,7 +133,7 @@ pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) 
             );
         }
         // A fine transparent pattern can lose every visible sample on resize.
-        if !frame.iter().any(|pixel| pixel[3] >= 20) {
+        if !frame.iter().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
             return if grid { BAD_GRID } else { BAD_ALPHA };
         }
     }

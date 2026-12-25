@@ -72,19 +72,30 @@ pub(super) fn cancel_drags() {
     PETS.iter().for_each(cancel)
 }
 
+// Use one pair of grounded positions for first launch and recall. Keep
+// the usual margin only if there is room for both windows side by side.
+fn home_positions(area: Rect, side: i32) -> [Point; 2] {
+    let room = (area.right - area.left - side).max(0);
+    let margin = ((room - side) / 2).clamp(0, 70);
+    let y = area.top.max(area.bottom - ground(side));
+    [margin, room - margin].map(|offset| Point {
+        x: area.left + offset,
+        y,
+    })
+}
+
 pub(super) fn reset() -> bool {
     let Some(area) = work(&PETS[0]) else {
         return false;
     };
     cancel_drags();
-    let room = (area.right - area.left - size()).max(0);
-    let margin = (room / 5).min(70);
+    let homes = home_positions(area, size());
     for (i, pet) in PETS.iter().enumerate() {
         pet.edit(|p| {
             p.visible = 1;
             p.motion.direction = if i == 0 { 1 } else { -1 };
-            p.motion.x = area.left + if i == 0 { margin } else { room - margin };
-            p.motion.base_y = area.top.max(area.bottom - ground(size()));
+            p.motion.x = homes[i].x;
+            p.motion.base_y = homes[i].y;
             p.motion.y = p.motion.base_y - p.motion.behavior.jump_offset(size());
         });
     }
@@ -93,54 +104,74 @@ pub(super) fn reset() -> bool {
 pub(super) fn place() {
     let Some(area) = work(&PETS[0]) else { return };
     let screen = desktop();
+    let homes = home_positions(area, size());
     for (i, pet) in PETS.iter().enumerate() {
         let saved = SETTINGS.get().positions[i];
+        let point = if saved.x > screen.left - 500
+            && saved.x < screen.right + 500
+            && saved.y > screen.top - 500
+            && saved.y < screen.bottom + 500
+        {
+            saved
+        } else {
+            homes[i]
+        };
         pet.edit(|p| {
-            if saved.x > screen.left - 500
-                && saved.x < screen.right + 500
-                && saved.y > screen.top - 500
-                && saved.y < screen.bottom + 500
-            {
-                p.motion.x = saved.x;
-                p.motion.base_y = saved.y;
-            } else {
-                p.motion.x = if i == 0 {
-                    area.left + 70
-                } else {
-                    area.right - size() - 70
-                };
-                p.motion.base_y = area.bottom - ground(size());
-            }
+            p.motion.x = point.x;
+            p.motion.base_y = point.y;
         });
     }
     PETS.iter().for_each(clamp);
     READY.set(1);
 }
-fn fullscreen() -> bool {
+// A missing foreground window or an incomplete geometry query can be
+// transient. Keep the last decision until we have a usable observation.
+fn fullscreen() -> Option<bool> {
     unsafe {
         let hwnd = GetForegroundWindow();
-        let mut r = Rect::default();
-        if hwnd == 0
-            || hwnd == CONTROLLER.get()
+        if hwnd == 0 {
+            return None;
+        }
+        if hwnd == CONTROLLER.get()
             || PETS.iter().any(|p| p.get().hwnd == hwnd)
             || hwnd == GetShellWindow()
             || hwnd == GetDesktopWindow()
             || IsWindowVisible(hwnd) == 0
-            || GetWindowRect(hwnd, &mut r) == 0
         {
-            return false;
+            return Some(false);
         }
-        let Some(info) = monitor(MonitorFromWindow(hwnd, 2)) else {
-            return false;
-        };
-        let s = info.screen;
-        r.left <= s.left + 2
-            && r.top <= s.top + 2
-            && r.right >= s.right - 2
-            && r.bottom >= s.bottom - 2
+        let mut r = Rect::default();
+        if GetWindowRect(hwnd, &mut r) == 0 {
+            return None;
+        }
+        let s = monitor(MonitorFromWindow(hwnd, 2))?.screen;
+        Some(
+            r.left <= s.left + 2
+                && r.top <= s.top + 2
+                && r.right >= s.right - 2
+                && r.bottom >= s.bottom - 2,
+        )
     }
 }
+
+fn refresh_auto_hide() -> bool {
+    let hidden = if SETTINGS.get().auto_hide == 0 {
+        0
+    } else if let Some(full) = fullscreen() {
+        i32::from(full)
+    } else {
+        return false;
+    };
+    HIDDEN.0.replace(hidden) != hidden
+}
+
+// Startup and explicit changes must not wait for the next timer poll.
 pub(super) fn visibility() {
+    refresh_auto_hide();
+    apply_visibility();
+}
+
+fn apply_visibility() {
     let through = SETTINGS.get().through != 0;
     for pet in &PETS {
         let show = pet.get().visible != 0 && HIDDEN.get() == 0;
@@ -254,9 +285,8 @@ pub(super) fn update() {
     POLL.set(POLL.get() + elapsed);
     if POLL.get() >= 500 {
         POLL.set(POLL.get() - 500);
-        let hidden = i32::from(SETTINGS.get().auto_hide != 0 && fullscreen());
-        if HIDDEN.0.replace(hidden) != hidden {
-            visibility();
+        if refresh_auto_hide() {
+            apply_visibility();
             return;
         }
     }
@@ -335,16 +365,13 @@ fn hit(hwnd: Handle, point: Point, p: Pet) -> isize {
         return -1;
     }
     let mut rect = Rect::default();
-    if p.surface.pixels.is_null() || unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-        return 1;
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0
+        || p.covers(point.x - rect.left, point.y - rect.top)
+    {
+        1
+    } else {
+        -1
     }
-    let (x, y, side) = (point.x - rect.left, point.y - rect.top, p.surface.side);
-    if x < 0 || x >= side || y < 0 || y >= side {
-        return -1;
-    }
-    // Single-threaded DIB access. Pixel coordinates were checked above.
-    let a = unsafe { *p.surface.pixels.add(((y * side + x) * 4 + 3) as usize) };
-    if a < 20 { -1 } else { 1 }
 }
 pub(super) extern "win64" fn pet_proc(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     let default = || unsafe { DefWindowProcW(hwnd, msg, wp, lp) };

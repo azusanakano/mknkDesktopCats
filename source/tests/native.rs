@@ -289,6 +289,92 @@ fn failed_slot_recovery(dir: &std::path::Path) {
     assert_eq!(delete(2), OK);
 }
 
+// The menu still shows the slots loaded at startup. Restore a different
+// INI and PNG without relaunching, then try the original menu operations.
+fn changed_slot(dir: &std::path::Path) {
+    let ini = dir.join("settings.ini");
+    let image = dir.join("saved-cat9-b.png");
+    let other = dir.join("saved-cat9.png");
+    let slot = 8;
+    let external = |name, file| {
+        let data = Saved {
+            name: Name::from(name),
+            source: Source { origin: 0, file },
+        };
+        assert!(write_record(
+            &PROFILE.get(),
+            w!("saved-cats"),
+            w!("9"),
+            &data
+        ));
+    };
+    assert!(LIBRARY[slot].get().name.empty());
+    fs::copy("build/assets/yuri_walk8.png", &image).unwrap();
+    let pixels = fs::read(&image).unwrap();
+    external(wide!("空"), 2);
+    let before = fs::read(&ini).unwrap();
+    let result = save_slot(slot, 1);
+    assert!(
+        fs::read(&image).is_ok_and(|b| b == pixels),
+        "overwrote a newly occupied slot"
+    );
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(result, SLOT_CHANGED);
+    assert!(LIBRARY[slot].get().name.empty());
+    // An unrelated slot can still be saved and removed.
+    assert_eq!(save_slot(7, 0), OK);
+    assert_eq!(delete(7), OK);
+    assert_eq!(fs::read(&image).unwrap(), pixels);
+    load_library();
+    assert_eq!(LIBRARY[slot].get().name, Name::from(wide!("空")));
+
+    // A temporary lock must keep the usual save error.
+    let before = fs::read(&ini).unwrap();
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&ini)
+            .unwrap();
+        assert_eq!(delete(slot), SAVE_ERROR);
+    }
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(fs::read(&image).unwrap(), pixels);
+
+    // A changed name alone must invalidate both kinds of selection and
+    // deletion, even if the whole PNG still matches the gallery preview.
+    let snapshot = Snapshot::Png(png::open(path(&image).as_ptr()).unwrap().id);
+    external(wide!("星"), 2);
+    let before = fs::read(&ini).unwrap();
+    for choice in [None, Some(snapshot)] {
+        assert_eq!(select(0, slot, choice), result);
+    }
+    assert_eq!(delete(slot), result);
+    assert_eq!(save_slot(slot, 0), result);
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(counts(), [0, 1]);
+    assert_eq!(name(0), "後から変更");
+    assert_eq!(LIBRARY[slot].get().name, Name::from(wide!("空")));
+
+    // The same name can also point at another file.
+    fs::copy("build/assets/onyankopon_walk8.png", &other).unwrap();
+    let replacement = fs::read(&other).unwrap();
+    external(wide!("空"), 1);
+    let before = fs::read(&ini).unwrap();
+    assert_eq!(save_slot(slot, 1), result);
+    assert_eq!(delete(slot), result);
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(fs::read(&image).unwrap(), pixels);
+    assert_eq!(fs::read(&other).unwrap(), replacement);
+    restart();
+    assert_eq!(LIBRARY[slot].get().source.file, 1);
+    assert_eq!(delete(slot), OK);
+    assert!(!other.exists());
+    assert_eq!(fs::read(&image).unwrap(), pixels);
+    fs::remove_file(image).unwrap();
+}
+
 fn restart() {
     free_sprites();
     assert_eq!(load_profile(), Ok([OK, OK]));
@@ -311,6 +397,21 @@ fn ini(section: W, key: W, v: W) {
     )
 }
 
+// The profile parent may be unavailable on the first attempt at login.
+// Retry must create the app directory once the parent becomes available.
+fn profile_directory_retry(dir: &std::path::Path) {
+    let parent = dir.join("offline");
+    let folder = parent.join("mknkDesktopCats");
+    DIRECTORY.set(Wide::from(path(&folder).units()));
+    PROFILE.set(path(&folder.join("settings.ini")));
+    assert!(load_profile().is_err());
+    fs::create_dir(&parent).unwrap();
+    assert_eq!(load_profile(), Ok([OK, OK]));
+    assert!(folder.is_dir());
+    fs::remove_dir(folder).unwrap();
+    fs::remove_dir(parent).unwrap();
+}
+
 // Exercise the whole sequence in one test, on the same thread as the app globals.
 #[test]
 fn windows_png_library_migration_and_recovery() {
@@ -318,6 +419,7 @@ fn windows_png_library_migration_and_recovery() {
     let dir = scratch.path();
     let settings = dir.join("settings.ini");
     HEAP.set(unsafe { GetProcessHeap() });
+    profile_directory_retry(dir);
     DIRECTORY.set(Wide::from(path(dir).units()));
     PROFILE.set(path(&settings));
     assert_eq!(load_profile(), Ok([OK, OK]));
@@ -375,6 +477,7 @@ fn windows_png_library_migration_and_recovery() {
     assert_eq!(save_slot(1, 1), OK);
     restart();
     menu();
+    changed_slot(dir);
     assert_eq!(select(0, 11, None), OK);
     assert_eq!(IMAGES[0].get().source.origin, 1);
     assert_eq!(name(0), "オニャンコポン");

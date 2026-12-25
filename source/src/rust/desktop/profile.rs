@@ -39,27 +39,29 @@ pub(super) fn init_path() {
     }
     dir.push(wide!("\\mknkDesktopCats"), false);
     DIRECTORY.set(dir);
-    unsafe {
-        CreateDirectoryW(dir.as_ptr(), 0);
-    }
     let mut path = Path::from(dir.units());
     path.push(&SETTINGS_FILE, false);
     PROFILE.set(path);
 }
 
 // The profile APIs return defaults for both absent and inaccessible keys.
-// Keep an existing INI readable and stable until all of its selectors have
-// been consumed. A missing file is a legitimate first run or legacy profile.
+// Only an absent file can safely be interpreted as a first run.
+pub(super) fn open_profile(path: &Path) -> Result<Option<Reader>, u32> {
+    match retry_conflict(|| Reader::open(path.as_ptr())) {
+        Ok(file) => Ok(Some(file)),
+        Err(ERROR_FILE_NOT_FOUND) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn load_profile() -> Result<[i32; 2], u32> {
     let path = PROFILE.get();
     let _guard = if path.empty() {
         None
     } else {
-        match retry_conflict(|| Reader::open(path.as_ptr())) {
-            Ok(file) => Some(file),
-            Err(ERROR_FILE_NOT_FOUND) => None,
-            Err(error) => return Err(error),
-        }
+        // The profile parent can become available between startup retries.
+        unsafe { CreateDirectoryW(DIRECTORY.get().as_ptr(), 0) };
+        open_profile(&path)?
     };
     load_settings();
     load_names();
@@ -127,7 +129,7 @@ pub(super) fn save_settings() {
     ];
     commit(|path| {
         KEYS.into_iter().zip(values).all(|(key, value)| unsafe {
-            WritePrivateProfileStringW(SECTION, key, number(value).as_ptr(), path) != 0
+            WritePrivateProfileStringW(SECTION, key, number(value).as_ptr(), path.as_ptr()) != 0
         })
     });
 }
@@ -164,11 +166,11 @@ fn temporary(dir: W, prefix: W) -> Option<Path> {
     (id != 0).then_some(temp)
 }
 
-fn stage(dir: W, prefix: W, dest: W, replace: bool, write: impl FnOnce(W) -> bool) -> bool {
+fn stage(dir: W, prefix: W, dest: W, replace: bool, write: impl FnOnce(&Path) -> bool) -> bool {
     let Some(temp) = temporary(dir, prefix) else {
         return false;
     };
-    if write(temp.as_ptr()) && move_staged(temp.as_ptr(), dest, replace) {
+    if write(&temp) && move_staged(temp.as_ptr(), dest, replace) {
         return true;
     }
     unsafe { DeleteFileW(temp.as_ptr()) };
@@ -207,7 +209,7 @@ pub(super) fn stage_image(
     } else {
         None
     };
-    let installed = stage(dir, w!("cat"), dest, exists, write);
+    let installed = stage(dir, w!("cat"), dest, exists, |temp| write(temp.as_ptr()));
     let committed = installed && commit_selector();
     if installed && !committed {
         if let Some(backup) = backup {
@@ -222,7 +224,7 @@ pub(super) fn stage_image(
     committed
 }
 
-pub(super) fn commit(write: impl FnOnce(W) -> bool) -> bool {
+pub(super) fn commit(write: impl FnOnce(&Path) -> bool) -> bool {
     let path = PROFILE.get();
     if path.empty() {
         return false;
@@ -235,7 +237,9 @@ pub(super) fn commit(write: impl FnOnce(W) -> bool) -> bool {
         w!("mkn"),
         path.as_ptr(),
         exists,
-        |temp| (!exists || unsafe { CopyFileW(path.as_ptr(), temp, 0) != 0 }) && write(temp),
+        |temp| {
+            (!exists || unsafe { CopyFileW(path.as_ptr(), temp.as_ptr(), 0) != 0 }) && write(temp)
+        },
     )
 }
 
@@ -246,8 +250,7 @@ impl Record for Name {}
 impl Record for Source {}
 impl Record for Saved {}
 
-pub(super) fn read_record<T: Record>(section: W, key: W) -> Result<Option<T>, ()> {
-    let path = PROFILE.get();
+pub(super) fn read_record<T: Record>(path: &Path, section: W, key: W) -> Result<Option<T>, ()> {
     if path.empty() {
         return Ok(None);
     }
@@ -283,14 +286,14 @@ pub(super) fn read_record<T: Record>(section: W, key: W) -> Result<Option<T>, ()
         Ok(None)
     }
 }
-pub(super) fn write_record<T: Record>(path: W, section: W, key: W, value: &T) -> bool {
+pub(super) fn write_record<T: Record>(path: &Path, section: W, key: W, value: &T) -> bool {
     unsafe {
         WritePrivateProfileStructW(
             section,
             key,
             (value as *const T).cast(),
             size_of::<T>() as u32,
-            path,
+            path.as_ptr(),
         ) != 0
     }
 }

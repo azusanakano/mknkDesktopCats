@@ -59,7 +59,6 @@ fn area() {
 fn desktop_trace() {
     use std::fmt::Write;
     let mut events = String::new();
-    TRAY_ADDED.set(1);
     CONTROLLER.set(2);
     READY.set(1);
     for base in [1100, 1120] {
@@ -130,9 +129,74 @@ fn single_threaded_windows_scenarios() {
     area();
     desktop_trace();
     paths_settings_names();
+    initial_positions();
+    tray_recovery();
     input_and_clocks();
+    fullscreen_visibility();
     cpu_typing();
     drawing::scenarios();
+}
+
+fn fullscreen_visibility() {
+    interaction();
+    let [a, b] = &PETS;
+    begin(a, COMPUTER);
+    b.edit(|p| p.visible = 0);
+    SETTINGS.edit(|s| s.auto_hide = 1);
+    POLL.set(0);
+    sim(|s| {
+        s.foreground = APP_WINDOW;
+        s.foreground_rect = s.work;
+        s.foreground_rect.right -= 2;
+    });
+    // Startup must hide before the first half-second poll.
+    place();
+    visibility();
+    assert_eq!(HIDDEN.get(), 1, "showed the cat on startup");
+    let poll = || {
+        tick(250);
+        tick(250);
+    };
+    poll();
+    assert_eq!(HIDDEN.get(), 1);
+    assert_eq!(TIMER.get(), 200);
+    let frozen = a.get().motion.behavior.elapsed;
+    for error in ["rect", "monitor"] {
+        fail(error, 1);
+        poll();
+        assert!(sim(|s| s.failure.is_none()));
+        assert_eq!(HIDDEN.get(), 1, "{error} failure showed the cat");
+    }
+    sim(|s| s.foreground = 0);
+    poll();
+    assert_eq!(HIDDEN.get(), 1);
+    assert_eq!(a.get().motion.behavior.elapsed, frozen);
+    command(1012);
+    assert_eq!((HIDDEN.get(), TIMER.get()), (0, 50));
+    assert!(active(&a.get()) && !active(&b.get()));
+    sim(|s| s.foreground = APP_WINDOW);
+    command(1012);
+    assert_eq!(HIDDEN.get(), 1, "showed the cat when enabling auto-hide");
+    sim(|s| s.foreground_rect.right -= 1);
+    poll();
+    assert_eq!(HIDDEN.get(), 0);
+    assert_eq!(a.get().motion.behavior.elapsed, frozen);
+    tick(50);
+    assert_eq!(a.get().motion.behavior.elapsed, frozen + 1);
+    assert_eq!(b.get().visible, 0);
+
+    // A failed query also keeps a visible cat visible. The next valid
+    // observation takes effect, including a return to the desktop.
+    sim(|s| s.foreground_rect = s.work);
+    fail("rect", 1);
+    poll();
+    assert_eq!(HIDDEN.get(), 0);
+    poll();
+    assert_eq!(HIDDEN.get(), 1);
+    sim(|s| s.foreground = unsafe { GetDesktopWindow() });
+    poll();
+    assert_eq!(HIDDEN.get(), 0);
+    sim(|s| s.foreground = 0);
 }
 
 fn cpu_second(usage: u64) {
@@ -297,17 +361,16 @@ fn paths_settings_names() {
         (0, 85)
     );
 
-    TRAY_ADDED.set(0);
     SMALL_ICON.set(0);
     fail("notify", 1);
     add_tray();
-    assert_eq!(TRAY_ADDED.get(), 0);
+    assert!(!sim(|s| s.tray_present));
     assert_eq!(sim(|s| s.notified.last().unwrap().1), 91);
     SMALL_ICON.set(55);
     retry_tray(4999);
-    assert_eq!(TRAY_ADDED.get(), 0);
+    assert!(!sim(|s| s.tray_present));
     retry_tray(1);
-    assert_eq!(TRAY_ADDED.get(), 1);
+    assert!(sim(|s| s.tray_present));
     assert_eq!(sim(|s| s.notified.last().unwrap().1), 55);
     for (i, p) in PETS.iter().enumerate() {
         p.edit(|p| p.hwnd = i + 1)
@@ -407,7 +470,95 @@ fn paths_settings_names() {
         assert_eq!(s.settings, before);
     });
     remove_tray();
-    assert_eq!(TRAY_ADDED.get(), 0);
+    assert!(!sim(|s| s.tray_present));
+}
+
+fn initial_positions() {
+    for side in 0..3 {
+        interaction();
+        SETTINGS.edit(|s| {
+            s.size = side;
+            s.positions = [Point {
+                x: -30000,
+                y: -30000,
+            }; 2];
+        });
+        let d = size();
+        let positions = || {
+            PETS.each_ref().map(|p| {
+                let m = p.get().motion;
+                (m.x, m.base_y, m.y)
+            })
+        };
+        for width in [1920, 2 * d, d + 80, d, d - 1, 2 * d + 140] {
+            let left = -200;
+            sim(|s| {
+                s.work = Rect {
+                    left,
+                    top: -50,
+                    right: left + width,
+                    bottom: 700,
+                }
+            });
+            place();
+            let placed = positions();
+            let [(x, y, top), (other, y2, top2)] = placed;
+            let floor = 700 - ground(d);
+            assert_eq!((y, top, y2, top2), (floor, floor, floor, floor));
+            assert!(left <= x && x <= other && other <= left + (width - d).max(0));
+            if width >= 2 * d {
+                assert!(other >= x + d, "windows overlap at width {width}, side {d}");
+            }
+            if width >= 2 * d + 140 {
+                assert_eq!((x, other), (left + 70, left + width - d - 70));
+            }
+            assert!(reset());
+            assert_eq!(positions(), placed);
+        }
+        area();
+        SETTINGS.edit(|s| s.positions[0] = Point { x: -120, y: 40 });
+        place();
+        assert_eq!(positions()[0], (-120, 40, 40));
+    }
+}
+
+fn tray_recovery() {
+    let calls = || sim(|s| s.notified.len());
+    let present = || sim(|s| s.tray_present);
+    let tip = || sim(|s| s.tray_tip.clone());
+    let version = env!("CATS_VERSION");
+    add_tray();
+    assert!(present());
+
+    // The shell lost the icon without a TaskbarCreated notification.
+    sim(|s| s.tray_present = false);
+    assert_eq!(rename(0, wide!("雪")), OK);
+    let n = calls();
+    retry_tray(4999);
+    assert_eq!(calls(), n);
+    retry_tray(1);
+    assert!(present(), "a missing icon needs to be added again");
+    assert_eq!(tip(), format!("雪 ＆ オニャンコポン  v{version}"));
+
+    // A second creation notice can also arrive while the icon still exists.
+    TASKBAR.set(0xc001);
+    controller_proc(CONTROLLER.get(), TASKBAR.get(), 0, 0);
+    TASKBAR.set(0);
+    retry_tray(4999);
+    assert_eq!(rename(0, wide!("")), OK);
+    retry_tray(1);
+    assert_eq!(tip(), format!("ゆりちゃん ＆ オニャンコポン  v{version}"));
+    let n = calls();
+    retry_tray(5000);
+    assert_eq!(calls(), n, "a recovered icon needs no polling");
+
+    fail("notify", 1);
+    refresh_tip();
+    remove_tray();
+    let n = calls();
+    retry_tray(5000);
+    assert_eq!(calls(), n, "removal must cancel retries");
+    assert!(!present());
 }
 
 fn input_and_clocks() {

@@ -80,6 +80,7 @@ struct Pet {
     direction: i32,
     hearts: i32,
     position: Point,
+    presented_side: i32,
     visible: i32,
     dragging: i32,
     moved: i32,
@@ -90,7 +91,7 @@ struct Pet {
 type Window = Local<Pet>;
 // Zero is the empty state for all handles, buffers and clocks.
 static PETS: [Window; 2] = [const { Window::new(unsafe { core::mem::zeroed() }) }; 2];
-static SIZES: [i32; 3] = [176, 224, 288];
+const SIZES: [i32; 3] = [176, 224, 288];
 fn size() -> i32 {
     SIZES[SETTINGS.get().size as usize]
 }

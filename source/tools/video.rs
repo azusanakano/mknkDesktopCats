@@ -140,7 +140,13 @@ impl Canvas {
     }
 }
 
-fn render(api: &Codec, v: &str, out: &mut impl Write, sample: Option<&Path>) -> Result<()> {
+fn render(
+    api: &Codec,
+    v: &str,
+    out: &mut impl Write,
+    want_sample: bool,
+) -> Result<Option<Vec<u8>>> {
+    let mut sample = None;
     let asset = json_file("build/assets/asset-report.json")?;
     let reports = [
         json_file("build/assets/reference-import.json")?,
@@ -230,12 +236,12 @@ fn render(api: &Codec, v: &str, out: &mut impl Write, sample: Option<&Path>) -> 
         }
         canvas.caption(&bold, 18., (WIDTH - 29, 28), 1., [53, 84, 72], &state);
         let bytes = canvas.0.as_flattened();
-        if let Some(p) = sample.filter(|_| tick == FPS * 3) {
-            write(p, api.png(bytes, WIDTH, HEIGHT, false)?)?;
+        if want_sample && tick == FPS * 3 {
+            sample = Some(api.png(bytes, WIDTH, HEIGHT, false)?);
         }
         out.write_all(bytes)?;
     }
-    Ok(())
+    Ok(sample)
 }
 
 pub fn build(api: &Codec, v: &str, output: &Path, sample: Option<&Path>) -> Result<()> {
@@ -281,13 +287,18 @@ pub fn build(api: &Codec, v: &str, output: &Path, sample: Option<&Path>) -> Resu
         .spawn()
         .context("run ffmpeg")?;
     let mut pipe = child.stdin.take().context("FFmpeg input pipe")?;
-    let rendered = render(api, v, &mut pipe, sample);
+    let rendered = render(api, v, &mut pipe, sample.is_some());
     drop(pipe);
     let status = child.wait()?;
-    rendered?;
+    let png = rendered?;
     ensure!(
         status.success() && tmp.metadata()?.len() > 0,
         "FFmpeg exited with {status}"
     );
-    persist(tmp, output)
+    match sample {
+        Some(path) => {
+            package::publish_pair(tmp, output, path, png.context("missing sample frame")?)
+        }
+        None => persist(tmp, output),
+    }
 }

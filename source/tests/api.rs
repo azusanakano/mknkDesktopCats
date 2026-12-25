@@ -10,9 +10,12 @@ pub(super) struct Sim {
     pub(super) cpu_times: Option<[u64; 3]>,
     pub(super) cpu_reads: usize,
     pub(super) work: Rect,
+    pub(super) foreground: Handle,
+    pub(super) foreground_rect: Rect,
     pub(super) cursor: Point,
     pub(super) captured: Handle,
     pub(super) releases: usize,
+    pub(super) presented: [Rect; 2],
     pub(super) uploads: usize,
     pub(super) moves: usize,
     pub(super) positions: usize,
@@ -27,9 +30,12 @@ pub(super) struct Sim {
     pub(super) dirs: usize,
     pub(super) settings: Ini,
     pub(super) stage: Option<Ini>,
+    reading_ini: bool,
     pub(super) move_errors: Vec<u32>,
     last_error: u32,
     pub(super) writes: usize,
+    pub(super) tray_present: bool,
+    pub(super) tray_tip: String,
     pub(super) notified: Vec<(u32, usize, String)>,
     pub(super) titles: [String; 2],
     pub(super) items: Vec<(usize, u32, String)>,
@@ -92,6 +98,9 @@ fn fill(ptr: *mut u16, cap: usize, text: &str) -> u32 {
 }
 const TMP: &str = r"C:\Test\mknkDesktopCats\cat.tmp";
 pub(in crate::desktop) fn pick(_: usize, file: &mut Wide<1024>) -> Option<i32> {
+    if sim(|s| s.fail("exit-picker")) {
+        READY.set(0);
+    }
     *file = Wide::from(wide!("cat.png"));
     Some(i32::from(sim(|s| s.image_count) != 0))
 }
@@ -206,10 +215,16 @@ pub(in crate::desktop) unsafe fn GetPrivateProfileStructW(
     key: W,
     out: *mut u8,
     len: u32,
-    _: W,
+    file: W,
 ) -> i32 {
     sim(|s| {
-        let Some(src) = s.settings.get(&string(key)) else {
+        let ini = if string(file) == TMP {
+            s.stage.as_ref().unwrap()
+        } else {
+            assert_eq!(string(file), string(PROFILE.get().as_ptr()));
+            &s.settings
+        };
+        let Some(src) = ini.get(&string(key)) else {
             return 0;
         };
         assert_eq!(src.len(), len as usize);
@@ -226,6 +241,7 @@ pub(in crate::desktop) unsafe fn WritePrivateProfileStructW(
 ) -> i32 {
     assert_eq!(string(file), TMP);
     sim(|s| {
+        assert!(!s.reading_ini);
         if s.fail("record") {
             return 0;
         }
@@ -242,16 +258,57 @@ pub(in crate::desktop) unsafe fn WritePrivateProfileStringW(
 ) -> i32 {
     assert_eq!(string(file), TMP);
     sim(|s| {
+        assert!(!s.reading_ini);
         s.writes += 1;
         if s.fail("key") {
             return 0;
         }
-        s.stage
-            .as_mut()
-            .unwrap()
-            .insert(string(key), string(value).into_bytes());
+        let ini = s.stage.as_mut().unwrap();
+        if value.is_null() {
+            ini.remove(&string(key));
+        } else {
+            ini.insert(string(key), string(value).into_bytes());
+        }
         1
     })
+}
+const INI_HANDLE: Handle = 87;
+pub(in crate::desktop) unsafe fn CreateFileW(
+    file: W,
+    access: u32,
+    share: u32,
+    security: usize,
+    disposition: u32,
+    flags: u32,
+    template: usize,
+) -> Handle {
+    assert_eq!(
+        (access, share, security, disposition, flags, template),
+        (0x80000000, 1, 0, 3, 0, 0)
+    );
+    sim(|s| {
+        assert!(!s.reading_ini);
+        if string(file) == TMP {
+            assert!(s.stage.is_some());
+            if s.fail("lock-stage") {
+                s.last_error = 33;
+                return usize::MAX;
+            }
+        } else {
+            assert_eq!(string(file), string(PROFILE.get().as_ptr()));
+            if s.settings.is_empty() {
+                s.last_error = ERROR_FILE_NOT_FOUND;
+                return usize::MAX;
+            }
+        }
+        s.reading_ini = true;
+        INI_HANDLE
+    })
+}
+pub(in crate::desktop) unsafe fn CloseHandle(handle: Handle) -> i32 {
+    assert_eq!(handle, INI_HANDLE);
+    sim(|s| assert!(std::mem::take(&mut s.reading_ini)));
+    1
 }
 pub(in crate::desktop) unsafe fn GetFileAttributesW(path: W) -> u32 {
     assert_eq!(string(path), string(PROFILE.get().as_ptr()));
@@ -284,6 +341,10 @@ pub(in crate::desktop) unsafe fn CopyFileW(src: W, dst: W, exclusive: i32) -> i3
     sim(|s| {
         if s.fail("copy") {
             return 0;
+        }
+        if s.fail("slot-created") {
+            let slot = s.settings["5"].clone();
+            s.settings.insert("9".into(), slot);
         }
         s.stage = Some(s.settings.clone());
         1
@@ -326,7 +387,7 @@ pub(in crate::desktop) unsafe fn KillTimer(_: Handle, _: usize) -> i32 {
     1
 }
 pub(in crate::desktop) unsafe fn UpdateLayeredWindow(
-    _: Handle,
+    hwnd: Handle,
     target: Handle,
     dst: *const Point,
     sz: *const Point,
@@ -337,14 +398,27 @@ pub(in crate::desktop) unsafe fn UpdateLayeredWindow(
     flags: u32,
 ) -> i32 {
     assert!(!dst.is_null());
+    if sim(|s| s.fail("upload")) {
+        return 0;
+    }
     sim(|s| {
-        if dc == 0 {
+        let Point { x, y } = unsafe { *dst };
+        let last = s.presented[hwnd - 1];
+        let side = if dc == 0 {
             assert!(target == 0 && sz.is_null() && src.is_null() && blend.is_null() && flags == 0);
-            s.moves += 1
+            s.moves += 1;
+            last.right - last.left
         } else {
             assert!(!sz.is_null() && !src.is_null() && !blend.is_null() && flags == 2);
-            s.uploads += 1
-        }
+            s.uploads += 1;
+            unsafe { (*sz).x }
+        };
+        s.presented[hwnd - 1] = Rect {
+            left: x,
+            top: y,
+            right: x + side,
+            bottom: y + side,
+        };
     });
     1
 }
@@ -437,14 +511,42 @@ pub(in crate::desktop) unsafe fn MonitorFromRect(_: *const Rect, _: u32) -> Hand
     1
 }
 pub(in crate::desktop) unsafe fn GetMonitorInfoW(_: Handle, p: *mut Monitor) -> i32 {
+    if sim(|s| s.fail("monitor")) {
+        return 0;
+    }
     unsafe {
         (*p).work = sim(|s| s.work);
         (*p).screen = (*p).work
     }
     1
 }
+pub(in crate::desktop) unsafe fn GetWindowRect(hwnd: Handle, out: *mut Rect) -> i32 {
+    if sim(|s| s.fail("rect")) {
+        return 0;
+    }
+    unsafe {
+        *out = sim(|s| {
+            if hwnd == APP_WINDOW {
+                s.foreground_rect
+            } else {
+                s.presented[hwnd - 1]
+            }
+        });
+    }
+    1
+}
+pub(super) const APP_WINDOW: Handle = 50;
 pub(in crate::desktop) unsafe fn GetForegroundWindow() -> Handle {
-    0
+    sim(|s| s.foreground)
+}
+pub(in crate::desktop) unsafe fn GetShellWindow() -> Handle {
+    51
+}
+pub(in crate::desktop) unsafe fn GetDesktopWindow() -> Handle {
+    52
+}
+pub(in crate::desktop) unsafe fn IsWindowVisible(hwnd: Handle) -> i32 {
+    i32::from(hwnd == APP_WINDOW)
 }
 pub(in crate::desktop) unsafe fn MessageBoxIndirectW(p: *const MessageBox) -> i32 {
     let p = unsafe { &*p };
@@ -452,6 +554,10 @@ pub(in crate::desktop) unsafe fn MessageBoxIndirectW(p: *const MessageBox) -> i3
         s.messages
             .push((p.owner, string(p.text), string(p.caption), p.icon as usize))
     });
+    if sim(|s| s.fail("exit-confirm")) {
+        READY.set(0);
+        return 6;
+    }
     7
 }
 pub(in crate::desktop) unsafe fn GetWindowLongPtrW(w: Handle, index: i32) -> isize {
@@ -478,6 +584,11 @@ pub(in crate::desktop) unsafe fn DialogBoxParamW(
 ) -> isize {
     sim(|s| s.dialogs.push(id as usize));
     if id as usize == 101 {
+        if sim(|s| s.fail("exit-name")) {
+            sim(|s| s.data = arg & 1);
+            READY.set(0);
+            callback(99, COMMAND, 1, 0);
+        }
         return 0;
     }
     sim(|s| {
@@ -504,6 +615,14 @@ pub(in crate::desktop) unsafe fn DialogBoxParamW(
 pub(in crate::desktop) unsafe fn EndDialog(_: Handle, result: isize) -> i32 {
     sim(|s| s.dialog_result = result);
     1
+}
+pub(in crate::desktop) unsafe fn GetDlgItemTextW(
+    _: Handle,
+    _: i32,
+    text: *mut u16,
+    cap: i32,
+) -> u32 {
+    fill(text, cap as usize, "未確定")
 }
 pub(in crate::desktop) unsafe fn SetDlgItemTextW(_: Handle, _: i32, _: W) -> i32 {
     1
@@ -562,7 +681,18 @@ pub(in crate::desktop) unsafe fn Shell_NotifyIconW(op: u32, p: *mut Tray) -> i32
     let t = unsafe { &*p };
     sim(|s| {
         s.notified.push((op, t.icon, string(t.tip.as_ptr())));
-        i32::from(!s.fail("notify"))
+        if s.fail("notify") {
+            return 0;
+        }
+        match (op, s.tray_present) {
+            (0, false) | (1, true) => {
+                s.tray_present = true;
+                s.tray_tip = string(t.tip.as_ptr());
+            }
+            (2, true) => s.tray_present = false,
+            _ => return 0,
+        }
+        1
     })
 }
 pub(in crate::desktop) unsafe fn GetDlgItem(_: Handle, id: i32) -> Handle {
@@ -592,18 +722,12 @@ macro_rules! unused_api {
     )*}
 }
 unused_api! {
-    CloseHandle(Handle)->i32;
     GetModuleFileNameW(Handle,*mut u16,u32)->u32;
     DestroyWindow(Handle)->i32;
     PostQuitMessage(i32);
     TrackPopupMenu(Handle,u32,i32,i32,i32,Handle,*const Rect)->i32;
-    GetWindowRect(Handle,*mut Rect)->i32;
-    GetShellWindow()->Handle;
-    GetDesktopWindow()->Handle;
-    IsWindowVisible(Handle)->i32;
     SetForegroundWindow(Handle)->i32;
     PostMessageW(Handle,u32,usize,isize)->i32;
-    GetDlgItemTextW(Handle,i32,*mut u16,i32)->u32;
     SendDlgItemMessageW(Handle,i32,u32,usize,isize)->isize;
     RegCreateKeyExW(Handle,W,u32,*mut u16,u32,u32,usize,*mut Handle,*mut u32)->i32;
     RegOpenKeyExW(Handle,W,u32,u32,*mut Handle)->i32;
@@ -613,7 +737,6 @@ unused_api! {
     RegSetValueExW(Handle,W,u32,u32,*const u8,u32)->i32;
     GetOpenFileNameW(*mut Picker)->i32;
     CommDlgExtendedError()->u32;
-    CreateFileW(W,u32,u32,usize,u32,u32,usize)->Handle;
     GetFileSizeEx(Handle,*mut i64)->i32;
     ReadFile(Handle,*mut u8,u32,*mut u32,usize)->i32;
     WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;
