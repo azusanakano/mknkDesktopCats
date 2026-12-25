@@ -287,7 +287,7 @@ pub fn check(api: &codec::Codec, exe: &[u8], v: &str, blob: &[u8]) -> Result<Val
     ensure!(
         dlls == [
             "kernel32", "user32", "shell32", "gdi32", "advapi32", "comdlg32", "gdiplus", "shlwapi",
-            "bcrypt"
+            "bcrypt", "winhttp"
         ]
         .map(|n| format!("{n}.dll"))
         .into_iter()
@@ -314,6 +314,12 @@ pub fn check(api: &codec::Codec, exe: &[u8], v: &str, blob: &[u8]) -> Result<Val
         "オニャンコポン",
         "全画面中は隠す",
         "保存した猫の一覧…",
+        "アップデート",
+        "自動更新",
+        "今すぐ確認",
+        "raw.githubusercontent.com",
+        "/azusanakano/mknkDesktopCats/main/update.txt",
+        "/azusanakano/mknkDesktopCats/main/mknkDesktopCats.exe",
         "バージョン情報…",
         &format!("バージョン: {v}"),
         &format!("ゆりちゃん ＆ オニャンコポン  v{v}"),
@@ -328,8 +334,19 @@ pub fn check(api: &codec::Codec, exe: &[u8], v: &str, blob: &[u8]) -> Result<Val
         blob.starts_with(b"MKCT") && exe.windows(blob.len()).any(|s| s == blob),
         "missing sprite data"
     );
+    let compatibility = "mknkDesktopCats/win64/profile1/png1-8-31/slots12";
+    let marker = format!("{compatibility} {v}\0");
+    let key = read("src/rust/desktop/update-key.bin")?;
+    ensure!(
+        key.len() == 72
+            && key.starts_with(b"ECS1\x20\0\0\0")
+            && exe.windows(key.len()).any(|s| s == key)
+            && exe.windows(marker.len()).any(|s| s == marker.as_bytes()),
+        "missing update public key or compatibility marker"
+    );
     Ok(
         json!({"result":"PASS","productVersion":v,"fileVersion":format!("{v}.0"),
+        "updateCompatibility":compatibility,"updatePublicKeySha256":sha(&key),
         "resourceLanguage":"Japanese/Unicode","resourceRvaValid":true,"embeddedImageCount":62,
         "runtimeVersionLabelsPresent":true,"embeddedIconSizesVerified":[16,20,24,32,40,48,64,128,256],
         "embeddedComputerArt":computer_art(exe)?,

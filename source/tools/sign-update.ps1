@@ -1,3 +1,4 @@
+#requires -Version 7.1
 # Run after the Windows tests and package command, on the publisher's PC.
 [CmdletBinding()]
 param([switch]$VerifyOnly)
@@ -19,6 +20,8 @@ $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
 if ($report.result -cne 'PASS' -or !$report.windowsNativeApiTested -or
     !$report.preservedFromV190.legacySettingsKeysAndPathUnchanged -or
     $report.versionInformation.embeddedImageCount -ne 62 -or
+    $report.versionInformation.updateCompatibility -cne $format -or
+    $report.versionInformation.updatePublicKeySha256 -ne (Get-FileHash -LiteralPath (Join-Path $source 'src/rust/desktop/update-key.bin')).Hash -or
     $report.version -cne $version -or $report.exeSha256 -cne $digest -or
     $report.exeBytes -ne $bytes.Length -or $bytes.Length -gt 32MB -or
     $info.ProductVersion -cne $version -or $info.OriginalFilename -cne 'mknkDesktopCats.exe' -or
@@ -30,7 +33,7 @@ $message = [Text.Encoding]::ASCII.GetBytes($body)
 $hash = [Security.Cryptography.HashAlgorithmName]::SHA256
 $blob = [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob
 if ($VerifyOnly) {
-    $line = [IO.File]::ReadAllText($feed).TrimEnd("`r","`n")
+    $line = [IO.File]::ReadAllText($feed) -creplace '\r?\n\z',''
     if (!$line.StartsWith("$body ",[StringComparison]::Ordinal)) { throw 'Stale update.txt' }
     $signature = [Convert]::FromHexString($line.Substring($body.Length + 1))
 } else {

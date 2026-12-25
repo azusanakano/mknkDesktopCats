@@ -1,10 +1,20 @@
-# mknkDesktopCats 2.2.4 — ネコシステム社
+# mknkDesktopCats 2.3.0 — ネコシステム社
 
 ゆりちゃんとオニャンコポンが歩いたり、さまざまなしぐさを見せたりするWindows x64用デスクトップペットです。画像取り込みと再生の方針は `AGENTS.md` にあります。
 
 アイコンの原画は `art_source/icon/mknkDesktopCats.png` です。ビルド時に `tools/resources.rs` が絵全体を最近傍法で縮小して、16～256pxの9サイズを単体ICOにまとめます。同じ処理でICOと版情報をEXEに組み込みます。通知領域、ウィンドウ、メッセージ画面でこのアイコンを使い、動作確認HTMLのタブにも同じICOを埋め込みます。
 
-猫または通知領域アイコンを右クリック→「バージョン情報…」で製品版番号を表示します。EXEのプロパティ→詳細には製品バージョン2.2.4・ファイルバージョン2.2.4.0を格納します。
+猫または通知領域アイコンを右クリック→「バージョン情報…」で製品版番号を表示します。EXEのプロパティ→詳細には製品バージョン2.3.0・ファイルバージョン2.3.0.0を格納します。
+
+## 自動アップデート
+
+`desktop/update.rs` が更新の確認と取り消しを管理します。起動時と24時間ごとに1つのワーカーで確認します。`settings.ini` の `desktop-cats` に `auto-update=0` がある場合は起動時に通信しません。未指定ならオンです。切り替え時だけ従来のINI一時コピーを使ってこのキーを保存します。
+
+`desktop/update/network.rs` は WinHTTP で `raw.githubusercontent.com/azusanakano/mknkDesktopCats/main/` の `update.txt` と `mknkDesktopCats.exe` だけを HTTPS で読みます。リダイレクト・Cookie・自動認証を無効にしています。更新情報は最大320バイトで、互換形式、3区分の版番号、バイト数、SHA-256、署名を半角スペースで区切ったASCII 1行です。署名対象はSHA-256の末尾までです。
+
+Windows CNG で ECDSA P-256 / SHA-256 の署名を確認し、新版のときだけ本体を取得します。32MiBを上限として、サイズ、ハッシュ、Windows x64のGUI形式、版を含む識別文字列を照合します。互換形式 `mknkDesktopCats/win64/profile1/png1-8-31/slots12` は、従来の設定と保存枠、1枚絵、8コマ、31コマを読める版専用です。互換性が失われる変更では識別文字列を変更し、旧版に自動配布しないでください。
+
+`desktop/update/install.rs` は本体と同じ場所に `.update.tmp` を新規作成し、再読込してハッシュを照合します。ファイルは排他的に保持し、キャンセルやプロセス終了で破棄します。通常終了時は起動時と同じファイルか確認後、旧版を `.v旧版番号.bak` へ移してから、新版を元の名前にします。移動先が存在すれば上書きしません。途中で失敗したら旧版を元の名前に戻します。2回の移動の間に電源が落ちたり復元にも失敗した場合はバックアップから復旧できます。画像・設定の移行やZIPの展開はありません。
 
 ## 表示とクリック判定
 
@@ -215,7 +225,21 @@ cargo run --locked --release -- package
 
 `tools/release-files.txt` にあるファイルだけが対象です。`tools/package.rs` はEXEと検証結果、版番号、プレビューのPNG 30点とJSON 3点、着せ替え見本4点を照合します。ZIPに書き込んだソース・素材・テスト・HTML・動画のハッシュを検証時とプレビュー作成時の記録と照合します。内容が変わったら、ビルドからやり直してください。`preview` コマンドは利用者が編集した可能性のある着せ替え見本を上書きしません。配布用の見本は `build/assets/*_walk8.png` と `*_all.png` に対応します。
 
-全ファイルをZIPから読み戻し、SHA-256を確認してから配布ルートの `SHA256SUMS.txt` と `mknkDesktopCats_v2.2.4_Windows_x64_RustTools.zip` を更新します。置き換えに失敗した場合は以前の一覧を復元します。展開したZIPからも同じ手順で再ビルドできます。
+全ファイルをZIPから読み戻し、SHA-256を確認してから配布ルートの `SHA256SUMS.txt` と `mknkDesktopCats_v2.3.0_Windows_x64_RustTools.zip` を更新します。置き換えに失敗した場合は以前の一覧を復元します。展開したZIPからも同じ手順で再ビルドできます。
+
+## 更新情報の発行
+
+配布担当者は Windows 上で `check`、`preview`、`package` まで終えてから、`source` で次のコマンドを実行します。PowerShell 7.1以降を使用します。
+
+```powershell
+./tools/sign-update.ps1
+./tools/sign-update.ps1 -VerifyOnly
+cargo test --locked --release --lib --features native -- signed_release_on_exit --ignored
+```
+
+署名には発行者のWindowsユーザーが管理するCNG鍵 `mknkDesktopCats.Update.v1` を使います。`src/rust/desktop/update-key.bin` は公開鍵です。ビルドと検証だけなら秘密鍵は不要です。秘密鍵をリポジトリや配布物に含めないでください。PC移行時は古いPCを手放す前に、パスワードで暗号化した鍵のバックアップと復元を済ませてください。鍵を失うと配布済みEXE向けの更新に署名できなくなります。
+
+テストが成功したら、リポジトリ直下の `update.txt` と `mknkDesktopCats.exe` を同じコミットで公開先の `main` に反映します。署名はZIPの外で発行するため、更新情報はZIPには含めません。GitHub側のキャッシュにより別々の版が見えた場合、その回は更新を見送ります。
 
 ## 互換性
 

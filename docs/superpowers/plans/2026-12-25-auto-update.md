@@ -20,5 +20,5 @@
 
 ### Task 3 — Windows 版の配布確認
 
-- [ ] `source/VERSION` を 2.3.0 に更新し、`tools/release-files.txt`、メニューとインポートの検査、使い方と発行手順を更新する。
-- [ ] `bash build.sh` と `bash tests/run_tests.sh` を実行し、`cargo run --locked --release -- preview` と `package` でプレビューと ZIP を作る。署名と配布物の一致を確認する。
+- [x] `source/VERSION` を 2.3.0 に更新し、`tools/release-files.txt`、メニューとインポートの検査、使い方と発行手順を更新する。
+- [x] `bash build.sh` と `bash tests/run_tests.sh` を実行し、`cargo run --locked --release -- preview` と `package` でプレビューと ZIP を作る。署名と配布物の一致を確認する。
