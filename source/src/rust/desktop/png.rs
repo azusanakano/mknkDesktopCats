@@ -66,7 +66,6 @@ imports! {
     SHCreateMemStream(*const u8,u32)->*mut Stream;
     GdiplusStartup(*mut usize,*const Startup,usize)->i32;
     GdiplusShutdown(usize);
-    BCryptHash(Handle,*const u8,u32,*const u8,u32,*mut u8,u32)->i32;
     GdipCreateBitmapFromStream(*mut Stream,*mut Handle)->i32;
     GdipGetImageWidth(Handle,*mut u32)->i32;
     GdipGetImageHeight(Handle,*mut u32)->i32;
@@ -144,24 +143,7 @@ pub(super) struct Decoded {
 
 impl SheetId {
     fn checked(width: u32, height: u32, bytes: &[u8], expected: Option<Self>) -> Result<Self, i32> {
-        // Windows 10+ SHA-256 pseudo-handle. No provider needs to be closed.
-        const BCRYPT_SHA256_ALG_HANDLE: Handle = 0x41;
-        let mut sha256 = [0; 32];
-        let len = u32::try_from(bytes.len()).map_err(|_| READ_ERROR)?;
-        let status = unsafe {
-            BCryptHash(
-                BCRYPT_SHA256_ALG_HANDLE,
-                null(),
-                0,
-                bytes.as_ptr(),
-                len,
-                sha256.as_mut_ptr(),
-                sha256.len() as u32,
-            )
-        };
-        if status != 0 {
-            return Err(READ_ERROR);
-        }
+        let sha256 = sha256(bytes).ok_or(READ_ERROR)?;
         let id = SheetId {
             width,
             height,

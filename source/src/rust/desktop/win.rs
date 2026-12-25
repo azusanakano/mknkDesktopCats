@@ -132,6 +132,7 @@ imports! {
     CreateFileW(W,u32,u32,usize,u32,u32,usize)->Handle;
     HeapAlloc(Handle,u32,usize)->*mut u8;
     HeapFree(Handle,u32,*mut u8)->i32;
+    BCryptHash(Handle,*const u8,u32,*const u8,u32,*mut u8,u32)->i32;
     GetEnvironmentVariableW(W,*mut u16,u32)->u32;
     CreateDirectoryW(W,usize)->i32;
     GetModuleFileNameW(Handle,*mut u16,u32)->u32;
@@ -197,6 +198,24 @@ imports! {
     RegCloseKey(Handle)->i32;
     RegDeleteValueW(Handle,W)->i32;
     RegSetValueExW(Handle,W,u32,u32,*const u8,u32)->i32;
+}
+
+pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
+    // Windows 10+ SHA-256 pseudo-handle. No provider needs to be closed.
+    let mut hash = [0; 32];
+    let len = u32::try_from(bytes.len()).ok()?;
+    let status = unsafe {
+        BCryptHash(
+            0x41,
+            core::ptr::null(),
+            0,
+            bytes.as_ptr(),
+            len,
+            hash.as_mut_ptr(),
+            32,
+        )
+    };
+    (status == 0).then_some(hash)
 }
 
 // Share reads only. A successful open prevents replacement and writes

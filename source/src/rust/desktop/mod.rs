@@ -155,6 +155,7 @@ fn free(ptr: *mut u8) {
 
 mod cpu;
 mod profile;
+mod update;
 use profile::*;
 mod library;
 mod png;

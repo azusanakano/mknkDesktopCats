@@ -103,6 +103,13 @@ fn check(v: &str) -> Result<()> {
     tests(&["--lib"])?;
     if cfg!(windows) {
         tests(&["--lib", "--features", "native", "--", "native::"])?;
+        tests(&[
+            "--lib",
+            "--features",
+            "native",
+            "--",
+            "update::tests::native_",
+        ])?;
     }
     tests(&["--bin", "cats-tools", "--", "package::", "pe::"])?;
     let api = codec::Codec::open()?;

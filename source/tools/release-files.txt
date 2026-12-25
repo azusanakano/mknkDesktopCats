@@ -81,6 +81,8 @@ source/src/rust/desktop/png.rs
 source/src/rust/desktop/profile.rs
 source/src/rust/desktop/render.rs
 source/src/rust/desktop/startup.rs
+source/src/rust/desktop/update-key.bin
+source/src/rust/desktop/update.rs
 source/src/rust/desktop/win.rs
 source/src/rust/desktop/windows.rs
 source/src/rust/gait.rs
@@ -105,6 +107,7 @@ source/tests/reference.rs
 source/tests/render.rs
 source/tests/run_tests.sh
 source/tests/traces.rs
+source/tests/update.rs
 source/tests/validation-report.json
 source/tools/assets.rs
 source/tools/codec.rs
@@ -112,6 +115,7 @@ source/tools/main.rs
 source/tools/package.rs
 source/tools/release-files.txt
 source/tools/resources.rs
+source/tools/sign-update.ps1
 source/tools/video.rs
 source/tools/viewer.rs
 source/tools/walk_viewer_template.html

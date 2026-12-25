@@ -38,7 +38,8 @@ const DLLS: &[(&str, &str)] = &[
         RegQueryValueExW",
     ),
     ("comdlg32", "GetOpenFileNameW CommDlgExtendedError"),
-    ("bcrypt", "BCryptHash"),
+    ("bcrypt", "BCryptHash BCryptOpenAlgorithmProvider BCryptCloseAlgorithmProvider
+        BCryptImportKeyPair BCryptDestroyKey BCryptVerifySignature"),
     ("shlwapi", "SHCreateMemStream"),
     (
         "gdiplus",
