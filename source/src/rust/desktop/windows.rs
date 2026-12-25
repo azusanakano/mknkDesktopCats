@@ -285,6 +285,7 @@ pub(super) fn update() {
     POLL.set(POLL.get() + elapsed);
     if POLL.get() >= 500 {
         POLL.set(POLL.get() - 500);
+        update::poll(now);
         if refresh_auto_hide() {
             apply_visibility();
             return;

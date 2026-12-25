@@ -3,6 +3,7 @@ use super::*;
 use std::fs;
 
 #[cfg_attr(target_env = "msvc", link(name = "gdiplus"))]
+#[cfg_attr(target_env = "msvc", link(name = "winhttp"))]
 #[link(name = "gdi32")]
 #[link(name = "bcrypt")]
 #[cfg_attr(target_env = "msvc", link(name = "shlwapi"))]
@@ -532,6 +533,30 @@ fn windows_png_library_migration_and_recovery() {
     assert_eq!(counts(), [1, 8]);
     assert_eq!(name(0), "ミケ");
     assert_eq!(name(1), "麦&空🐾");
+    assert_eq!(save_slot(0, 0), OK);
+    assert_eq!(set_image(0, w!("build\\assets\\yuri_all.png")), OK);
+    assert_eq!(rename(0, wide!("全動作の猫")), OK);
+    assert_eq!(save_slot(11, 0), OK);
+    let snapshot = || {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let file = entry.unwrap().path();
+                (file.clone(), fs::read(file).unwrap())
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    restart();
+    assert_eq!(snapshot(), before);
+    assert_eq!(counts(), [31, 8]);
+    assert_eq!(name(0), "全動作の猫");
+    assert_eq!(select(0, 0, None), OK);
+    assert_eq!(counts(), [1, 8]);
+    assert_eq!(select(0, 11, None), OK);
+    assert_eq!(counts(), [31, 8]);
+    assert_eq!(delete(11), OK);
+    assert_eq!(delete(0), OK);
     for i in 0..2 {
         assert_eq!(set_image(i, null()), OK)
     }

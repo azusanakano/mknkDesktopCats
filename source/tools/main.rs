@@ -102,12 +102,12 @@ fn check(v: &str) -> Result<()> {
     };
     tests(&["--lib"])?;
     if cfg!(windows) {
-        tests(&["--lib", "--features", "native", "--", "native::"])?;
         tests(&[
             "--lib",
             "--features",
             "native",
             "--",
+            "native::",
             "update::tests::native_",
         ])?;
     }

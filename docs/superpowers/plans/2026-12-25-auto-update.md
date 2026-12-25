@@ -14,9 +14,9 @@
 
 ### Task 2 — 自動取得と終了時の更新
 
-- [ ] テスト用のフォルダーで、旧版の維持、更新を止めた場合、入れ替え成功時に画像と設定が不変であることを確認する。
-- [ ] `desktop/update` に WinHTTP とファイル操作を分離する。`startup.rs`、`menu.rs`、`windows.rs` から起動・停止・終了を接続する。確認は起動時と24時間ごと。終了時に通信を待たない。
-- [ ] `cargo test --locked --release --lib --features native -- native::` と実際に起動中のテスト用 EXE で検証する。
+- [x] テスト用のフォルダーで、旧版の維持、更新を止めた場合、入れ替え成功時に画像と設定が不変であることを確認する。
+- [x] `desktop/update` に WinHTTP とファイル操作を分離する。`startup.rs`、`menu.rs`、`windows.rs` から起動・停止・終了を接続する。確認は起動時と24時間ごと。終了時に通信を待たない。
+- [x] `cargo test --locked --release --lib --features native -- native::` と実際に起動中のテスト用 EXE で検証する。
 
 ### Task 3 — Windows 版の配布確認
 

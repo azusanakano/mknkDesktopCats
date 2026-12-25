@@ -83,6 +83,8 @@ source/src/rust/desktop/render.rs
 source/src/rust/desktop/startup.rs
 source/src/rust/desktop/update-key.bin
 source/src/rust/desktop/update.rs
+source/src/rust/desktop/update/install.rs
+source/src/rust/desktop/update/network.rs
 source/src/rust/desktop/win.rs
 source/src/rust/desktop/windows.rs
 source/src/rust/gait.rs

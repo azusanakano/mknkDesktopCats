@@ -360,6 +360,18 @@ pub(super) fn context_menu(cat: usize) {
     item(menu, 1012, w!("全画面中は隠す"), s.auto_hide != 0);
     item(menu, 1013, w!("2匹を呼び戻す"), false);
     divider(menu);
+    let updates = popup();
+    if updates != 0 {
+        disabled(updates, update::status().as_ptr());
+        divider(updates);
+        item(updates, update::TOGGLE, w!("自動更新"), update::enabled());
+        if update::can_check() {
+            item(updates, update::CHECK, w!("今すぐ確認"), false);
+        } else {
+            disabled(updates, w!("今すぐ確認"));
+        }
+        submenu(menu, updates, w!("アップデート"));
+    }
     item(menu, 1200, w!("バージョン情報…"), false);
     item(menu, 1014, w!("終了"), false);
     unsafe {
@@ -379,7 +391,7 @@ pub(super) fn command(id: u32) {
     if MODAL.0.replace(true) {
         return;
     }
-    let handled = about(id) || cat_command(id);
+    let handled = about(id) || update::command(id) || cat_command(id);
     MODAL.set(false);
     if handled {
         return;

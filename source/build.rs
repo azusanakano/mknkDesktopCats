@@ -3,7 +3,7 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_NATIVE").is_some() {
         // Reuse the application's import libraries on minimal MinGW installations.
         if cfg!(windows) && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
-            for name in ["gdiplus", "shlwapi"] {
+            for name in ["gdiplus", "shlwapi", "winhttp"] {
                 let path = std::env::current_dir()
                     .unwrap()
                     .join(format!("build/imports/lib{name}.a"));

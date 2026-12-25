@@ -129,12 +129,38 @@ fn single_threaded_windows_scenarios() {
     area();
     desktop_trace();
     paths_settings_names();
+    update_preference();
     initial_positions();
     tray_recovery();
     input_and_clocks();
     fullscreen_visibility();
     cpu_typing();
     drawing::scenarios();
+}
+
+fn update_preference() {
+    update::init();
+    assert!(update::enabled());
+    let saved = sim(|s| s.settings.clone());
+    command(1201);
+    update::init();
+    assert!(!update::enabled() && !update::can_check());
+    assert_eq!(
+        sim(|s| s.settings.get("auto-update").cloned()),
+        Some(b"0".to_vec())
+    );
+    fail("key", 1);
+    command(1201);
+    assert!(!update::enabled());
+    assert_eq!(
+        sim(|s| s.settings.get("auto-update").cloned()),
+        Some(b"0".to_vec())
+    );
+    command(1201);
+    assert!(update::enabled());
+    let mut expected = saved;
+    expected.insert("auto-update".into(), b"1".to_vec());
+    assert_eq!(sim(|s| s.settings.clone()), expected);
 }
 
 fn fullscreen_visibility() {

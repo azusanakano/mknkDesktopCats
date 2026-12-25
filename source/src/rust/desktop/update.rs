@@ -1,5 +1,6 @@
 //! The release record carries data only. It cannot choose a URL, path or command.
 use super::*;
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 
 macro_rules! compatibility {
     () => {
@@ -11,6 +12,23 @@ static MARKER: &[u8] = concat!(compatibility!(), " ", env!("CATS_VERSION"), "\0"
 const KEY: &[u8; 72] = include_bytes!("update-key.bin");
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const RECORD_BYTES: usize = 320;
+
+// Callers reserve one byte beyond the accepted length. Reject overlong
+// responses even when the server omits or misreports Content-Length.
+fn read_bounded(
+    out: &mut [u8],
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, ()>,
+) -> Result<usize, ()> {
+    let mut used = 0;
+    while used < out.len() {
+        let chunk = read(&mut out[used..])?;
+        if chunk == 0 {
+            return (used != 0).then_some(used).ok_or(());
+        }
+        used = used.checked_add(chunk).ok_or(())?;
+    }
+    Err(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Release {
@@ -155,6 +173,208 @@ fn verify(key: &[u8; 72], body: &[u8], signature: &[u8; 64]) -> bool {
         valid
     }
 }
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+mod install;
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+mod network;
 #[cfg(test)]
 #[path = "../../../tests/update.rs"]
 mod tests;
+
+pub(super) const TOGGLE: u32 = 1201;
+pub(super) const CHECK: u32 = 1202;
+const PREF: W = w!("auto-update");
+const DAY: u64 = 24 * 60 * 60 * 1000;
+const IDLE: u64 = 0;
+const CHECKING: u64 = 1;
+const CANCELLING: u64 = 2;
+const CURRENT: u64 = 3;
+const FAILED: u64 = 4;
+const PREPARED: u64 = 1 << 48;
+static ENABLED: Local<bool> = Local::new(false);
+static NEXT: Local<u64> = Local::new(0);
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+static TARGET: Local<Option<install::Target>> = Local::new(None);
+
+// Only the UI accesses Local. The worker owns the staged handle until it
+// publishes PREPARED with the three version words in the low 48 bits.
+static PHASE: AtomicU64 = AtomicU64::new(IDLE);
+static STAGED: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn enabled() -> bool {
+    ENABLED.get()
+}
+pub(super) fn can_check() -> bool {
+    enabled() && matches!(PHASE.load(SeqCst), IDLE | CURRENT | FAILED)
+}
+pub(super) fn init() {
+    let profile = PROFILE.get();
+    ENABLED.set(
+        !profile.empty()
+            && unsafe { GetPrivateProfileIntW(SECTION, PREF, 1, profile.as_ptr()) != 0 },
+    );
+    #[cfg(any(windows_app, all(windows, feature = "native")))]
+    TARGET.set(install::target());
+    poll(unsafe { GetTickCount64() });
+}
+pub(super) fn status() -> Label {
+    if !enabled() {
+        return Label::from(wide!("自動更新はオフです"));
+    }
+    let phase = PHASE.load(SeqCst);
+    Label::from(match phase {
+        CURRENT => wide!("お使いの版は最新です"),
+        FAILED => wide!("更新を確認・準備できませんでした"),
+        PREPARED.. => {
+            let mut text = Label::from(wide!("終了時に v"));
+            for bits in [32, 16, 0] {
+                if bits != 32 {
+                    text.push(wide!("."), false)
+                }
+                text.push(number((phase >> bits) as u16 as i32).units(), false);
+            }
+            text.push(wide!(" に更新します"), false);
+            return text;
+        }
+        _ => wide!("更新を確認しています…"),
+    })
+}
+
+pub(super) fn command(id: u32) -> bool {
+    match id {
+        TOGGLE => {
+            let on = !enabled();
+            if !commit(|path| unsafe {
+                WritePrivateProfileStringW(
+                    SECTION,
+                    PREF,
+                    if on { w!("1") } else { w!("0") },
+                    path.as_ptr(),
+                ) != 0
+            }) {
+                tell(w!("自動更新の設定を保存できませんでした。"), PRODUCT);
+                return true;
+            }
+            ENABLED.set(on);
+            if !on {
+                drop(stop());
+                return true;
+            }
+        }
+        CHECK if can_check() => {}
+        _ => return false,
+    }
+    NEXT.set(0);
+    poll(unsafe { GetTickCount64() });
+    true
+}
+
+pub(super) fn poll(now: u64) {
+    if now < NEXT.get() || !can_check() {
+        return;
+    }
+    NEXT.set(now.saturating_add(DAY));
+    PHASE.store(CHECKING, SeqCst);
+    #[cfg(any(windows_app, all(windows, feature = "native")))]
+    if TARGET.get().is_some() {
+        imports! { CreateThread(usize,usize,extern "win64" fn(Handle)->u32,Handle,u32,usize)->Handle; }
+        let thread = unsafe { CreateThread(0, 0, worker, 0, 0, 0) };
+        if thread != 0 {
+            unsafe {
+                CloseHandle(thread);
+            }
+            return;
+        }
+    }
+    PHASE.store(FAILED, SeqCst);
+}
+
+fn take_file() -> Option<Reader> {
+    let raw = STAGED.swap(0, SeqCst);
+    (raw != 0).then(|| Reader(raw))
+}
+
+// Cancellation and publication race through a single state transition.
+// Never wait for a network operation from the message loop or on exit.
+fn stop() -> Option<Reader> {
+    let previous = PHASE
+        .fetch_update(SeqCst, SeqCst, |p| {
+            Some(match p {
+                CHECKING | CANCELLING => CANCELLING,
+                _ => IDLE,
+            })
+        })
+        .unwrap();
+    if previous >= PREPARED {
+        take_file()
+    } else {
+        None
+    }
+}
+
+fn publish(result: Result<Option<(Release, Reader)>, ()>) {
+    let state = match result {
+        Err(()) => FAILED,
+        Ok(None) => CURRENT,
+        Ok(Some((release, file))) => {
+            let [major, minor, patch] = release.version.map(u64::from);
+            STAGED.store(file.0, SeqCst);
+            core::mem::forget(file);
+            PREPARED | (major << 32) | (minor << 16) | patch
+        }
+    };
+    if PHASE
+        .compare_exchange(CHECKING, state, SeqCst, SeqCst)
+        .is_err()
+    {
+        drop(take_file());
+        PHASE.store(IDLE, SeqCst);
+    }
+}
+
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+extern "win64" fn worker(_: Handle) -> u32 {
+    let active = || PHASE.load(SeqCst) == CHECKING;
+    publish(download(env!("CATS_VERSION"), |file, out| {
+        network::get(file, out, active)
+    }));
+    0
+}
+
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+fn download(
+    current: &str,
+    get: impl Fn(network::File, &mut [u8]) -> Result<usize, ()>,
+) -> Result<Option<(Release, Reader)>, ()> {
+    // Use a private buffer on the process heap, never UI globals or profile data.
+    imports! {GetProcessHeap()->Handle;}
+    let mut record = [0; RECORD_BYTES + 1];
+    let n = get(network::File::Record, &mut record)?;
+    let Some(release) = offer(&record[..n], current, |body, sig| verify(KEY, body, sig))? else {
+        return Ok(None);
+    };
+    let target = install::target().ok_or(())?;
+    let block = Block::new(unsafe { GetProcessHeap() }, release.bytes + 1).ok_or(())?;
+    let data = unsafe { core::slice::from_raw_parts_mut(block.ptr, release.bytes + 1) };
+    let n = get(network::File::App, data)?;
+    if n != release.bytes {
+        return Err(());
+    }
+    let file = install::prepare(&target, release, &mut data[..n])?;
+    Ok(Some((release, file)))
+}
+
+#[cfg(any(windows_app, all(windows, feature = "native")))]
+pub(super) fn finish() {
+    let Some(file) = stop() else { return };
+    if enabled()
+        && let Some(target) = TARGET.get()
+        && let Err(path) = install::apply(&target, file)
+    {
+        let mut text = Wide::<800>::from(wide!(
+            "更新できませんでした。以前の版は次の場所にあります。\n"
+        ));
+        text.push(path.units(), false);
+        message(0, text.as_ptr(), PRODUCT, 0);
+    }
+}

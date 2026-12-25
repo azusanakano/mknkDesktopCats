@@ -8,7 +8,8 @@ const DLLS: &[(&str, &str)] = &[
         GetModuleFileNameW GetPrivateProfileIntW GetPrivateProfileStringW
         WritePrivateProfileStringW GetPrivateProfileStructW WritePrivateProfileStructW
         GetFileAttributesW GetTempFileNameW CopyFileW MoveFileExW DeleteFileW CreateFileW
-        GetFileSizeEx ReadFile WriteFile",
+        GetFileSizeEx ReadFile WriteFile GetFileInformationByHandle SetFileInformationByHandle
+        SetFilePointerEx FlushFileBuffers CreateThread",
     ),
     (
         "user32",
@@ -41,6 +42,9 @@ const DLLS: &[(&str, &str)] = &[
     ("bcrypt", "BCryptHash BCryptOpenAlgorithmProvider BCryptCloseAlgorithmProvider
         BCryptImportKeyPair BCryptDestroyKey BCryptVerifySignature"),
     ("shlwapi", "SHCreateMemStream"),
+    ("winhttp", "WinHttpOpen WinHttpConnect WinHttpOpenRequest WinHttpSetTimeouts
+        WinHttpSetOption WinHttpSendRequest WinHttpReceiveResponse WinHttpQueryHeaders
+        WinHttpReadData WinHttpCloseHandle"),
     (
         "gdiplus",
         "GdiplusStartup GdiplusShutdown GdipCreateBitmapFromStream GdipGetImageWidth

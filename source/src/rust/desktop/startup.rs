@@ -213,6 +213,7 @@ fn run() -> u32 {
     TASKBAR.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     add_tray();
     visibility();
+    update::init();
     LAST.set(unsafe { GetTickCount64() });
     let mut msg = Message([0; 6]);
     unsafe {
@@ -253,6 +254,9 @@ pub extern "win64" fn WinMainCRTStartup() -> ! {
         free_sprites();
         if SMALL_ICON.get() != 0 {
             DestroyIcon(SMALL_ICON.get());
+        }
+        if code == 0 {
+            update::finish();
         }
         CloseHandle(lock);
         ExitProcess(code)
