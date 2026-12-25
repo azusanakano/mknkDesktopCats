@@ -186,6 +186,7 @@ imports! {
     PostMessageW(Handle,u32,usize,isize)->i32;
     DialogBoxParamW(Handle,W,Handle,Proc,isize)->isize;
     EndDialog(Handle,isize)->i32;
+    GetDlgItem(Handle,i32)->Handle;
     SetDlgItemTextW(Handle,i32,W)->i32;
     GetDlgItemTextW(Handle,i32,*mut u16,i32)->u32;
     SendDlgItemMessageW(Handle,i32,u32,usize,isize)->isize;
@@ -202,6 +203,15 @@ imports! {
     RegCloseKey(Handle)->i32;
     RegDeleteValueW(Handle,W)->i32;
     RegSetValueExW(Handle,W,u32,u32,*const u8,u32)->i32;
+}
+
+// SetWindowLongPtrW returns the previous value, normally zero even on success.
+// The two modal dialogs reserve zero for missing state.
+pub(super) fn bind_dialog(hwnd: Handle, data: isize) -> bool {
+    unsafe {
+        SetWindowLongPtrW(hwnd, USER_DATA, data);
+        GetWindowLongPtrW(hwnd, USER_DATA) == data
+    }
 }
 
 pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
@@ -253,7 +263,7 @@ impl Reader {
     }
 
     pub fn read_all(
-        self,
+        &self,
         heap: Handle,
         sizes: core::ops::RangeInclusive<u32>,
     ) -> Result<FileBytes, u32> {

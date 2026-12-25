@@ -1,4 +1,5 @@
 use super::*;
+use crate::text::NAME_LIMIT;
 
 pub(crate) fn about(id: u32) -> bool {
     if id != 1200 {
@@ -14,67 +15,105 @@ pub(crate) fn about(id: u32) -> bool {
     );
     true
 }
+
+const NAME_EDIT: i32 = 100;
+const EM_SETLIMITTEXT: u32 = 0xc5;
+const WM_GETTEXTLENGTH: u32 = 0x0e;
+
+fn init_name(dialog: Handle, cat: usize, after_image: bool) -> bool {
+    // Zero means the dialog lost its target. Never treat it as cat one.
+    if !bind_dialog(dialog, cat as isize + 1) {
+        return false;
+    }
+    let mut prompt = Label::from(if cat == 0 {
+        wide!("1匹目の")
+    } else {
+        wide!("2匹目の")
+    });
+    if after_image {
+        prompt.push(wide!("画像を変更しました。名前も変更できます。"), false);
+        if unsafe { SetDlgItemTextW(dialog, 2, w!("名前はそのまま")) } == 0 {
+            return false;
+        }
+    } else {
+        prompt.push(wide!("名前を入力してください。"), false);
+    }
+    let mut hint = Label::from(wide!("空欄で保存すると「"));
+    hint.push(ORIGINAL[cat], false);
+    hint.push(wide!("」に戻ります。"), false);
+    unsafe {
+        SendDlgItemMessageW(dialog, NAME_EDIT, EM_SETLIMITTEXT, NAME_LIMIT, 0);
+        SetDlgItemTextW(dialog, 101, prompt.as_ptr()) != 0
+            && SetDlgItemTextW(dialog, 102, hint.as_ptr()) != 0
+            && SetDlgItemTextW(dialog, NAME_EDIT, current(cat).as_ptr()) != 0
+    }
+}
+
+// Zero characters can mean either an intentional reset or a failed read.
+// Require the Unicode edit to write the terminator at its reported length.
+fn read_name_input(dialog: Handle) -> Option<Wide<{ NAME_LIMIT + 2 }>> {
+    let mut text = [u16::MAX; NAME_LIMIT + 2];
+    let length = unsafe { SendDlgItemMessageW(dialog, NAME_EDIT, WM_GETTEXTLENGTH, 0, 0) };
+    let n = unsafe { GetDlgItemTextW(dialog, NAME_EDIT, text.as_mut_ptr(), text.len() as i32) }
+        as usize;
+    if unsafe { GetDlgItem(dialog, NAME_EDIT) } == 0
+        || n as isize != length
+        || text.get(n) != Some(&0)
+    {
+        return None;
+    }
+    Some(Wide(text))
+}
+
+// None keeps the edit open for another save attempt.
+fn submit_name(dialog: Handle) -> Option<isize> {
+    let warn = |text| {
+        message(dialog, text, RENAME, 0);
+    };
+    let target = unsafe { GetWindowLongPtrW(dialog, USER_DATA) };
+    if !(1..=2).contains(&target) {
+        warn(w!(
+            "名前を変更する猫を確認できませんでした。もう一度開いてください。"
+        ));
+        return Some(2);
+    }
+    let Some(input) = read_name_input(dialog) else {
+        warn(w!(
+            "入力した名前を読み取れませんでした。もう一度「保存」を押してください。"
+        ));
+        return None;
+    };
+    match rename(target as usize - 1, input.units()) {
+        OK => return Some(1),
+        LIVE_CHANGED => {
+            warn(LIVE_WARNING);
+            return Some(2);
+        }
+        MISSING => warn(w!(
+            "名前を保存できませんでした。設定フォルダーをご確認ください。"
+        )),
+        _ => warn(w!("名前を短くして、改行を入れずに入力してください。")),
+    }
+    None
+}
+
 extern "win64" fn name_proc(dialog: Handle, msg: u32, wp: usize, lp: isize) -> isize {
     let id = wp as u16;
-    unsafe {
-        if msg == INIT {
-            let cat = lp as usize & 1;
-            SetWindowLongPtrW(dialog, USER_DATA, cat as isize);
-            let mut prompt = Label::from(if cat == 0 {
-                wide!("1匹目の")
-            } else {
-                wide!("2匹目の")
-            });
-            if lp >= 2 {
-                prompt.push(wide!("画像を変更しました。名前も変更できます。"), false);
-                SetDlgItemTextW(dialog, 2, w!("名前はそのまま"));
-            } else {
-                prompt.push(wide!("名前を入力してください。"), false)
-            }
-            SetDlgItemTextW(dialog, 101, prompt.as_ptr());
-            let mut hint = Label::from(wide!("空欄で保存すると「"));
-            hint.push(ORIGINAL[cat], false);
-            hint.push(wide!("」に戻ります。"), false);
-            SetDlgItemTextW(dialog, 102, hint.as_ptr());
-            SendDlgItemMessageW(dialog, 100, 0xc5, 24, 0);
-            SetDlgItemTextW(dialog, 100, current(cat).as_ptr());
-        } else if msg == CLOSE || (msg == COMMAND && (id == 2 || READY.get() == 0)) {
-            EndDialog(dialog, 2);
-        } else if msg == COMMAND && id == 1 {
-            let cat = GetWindowLongPtrW(dialog, USER_DATA) as usize;
-            let mut text = [0; 26];
-            GetDlgItemTextW(dialog, 100, text.as_mut_ptr(), 26);
-            match rename(cat, &text) {
-                OK => {
-                    EndDialog(dialog, 1);
-                }
-                LIVE_CHANGED => {
-                    message(dialog, LIVE_WARNING, RENAME, 0);
-                    EndDialog(dialog, 2);
-                }
-                MISSING => {
-                    message(
-                        dialog,
-                        w!("名前を保存できませんでした。設定フォルダーをご確認ください。"),
-                        RENAME,
-                        0,
-                    );
-                }
-                _ => {
-                    message(
-                        dialog,
-                        w!("名前を短くして、改行を入れずに入力してください。"),
-                        RENAME,
-                        0,
-                    );
-                }
-            }
-        } else {
-            return 0;
+    let result = match msg {
+        INIT => (!init_name(dialog, lp as usize & 1, lp >= 2)).then_some(-1),
+        CLOSE => Some(2),
+        COMMAND if id == 2 || READY.get() == 0 => Some(2),
+        COMMAND if id == 1 => submit_name(dialog),
+        _ => return 0,
+    };
+    if let Some(result) = result {
+        unsafe {
+            EndDialog(dialog, result);
         }
     }
     1
 }
+
 fn prompt(cat: usize, after_image: bool) {
     let arg = cat as isize + if after_image { 2 } else { 0 };
     if unsafe { DialogBoxParamW(INSTANCE.get(), 101 as W, CONTROLLER.get(), name_proc, arg) } == -1

@@ -127,6 +127,7 @@ pub(super) fn save_settings() {
         return;
     }
     let [a, b] = PETS.each_ref().map(Local::get);
+    let [first, second] = [a, b].map(|p| p.saved_position());
     let s = SETTINGS.get();
     let values = [
         a.visible,
@@ -136,10 +137,10 @@ pub(super) fn save_settings() {
         s.auto_hide,
         s.size,
         s.speed,
-        a.motion.x,
-        a.motion.base_y,
-        b.motion.x,
-        b.motion.base_y,
+        first.x,
+        first.y,
+        second.x,
+        second.y,
     ];
     let saved = commit(|path| {
         KEYS.into_iter().zip(values).all(|(key, value)| unsafe {
@@ -184,21 +185,34 @@ fn retry_conflict<T>(mut attempt: impl FnMut() -> Result<T, u32>) -> Result<T, u
     attempt()
 }
 
-// A new file must never overwrite an existing one. For an INI replacement
-// the digest is mandatory. Image rollback uses the saved copy instead.
+// A new file must never overwrite an existing one. Existing files must
+// still have the contents captured before the edit, including on retry.
 enum Destination {
     New,
-    Image,
-    Profile([u8; 32]),
+    Existing { digest: [u8; 32], max: u32 },
+}
+
+// Fingerprint the copy used for editing or rollback, not a second read of the original.
+fn snapshot(original: W, copy: W, max: u32) -> Option<Destination> {
+    if unsafe { CopyFileW(original, copy, 0) } == 0 {
+        return None;
+    }
+    let digest = file_hash(copy, max).ok()?;
+    Some(Destination::Existing { digest, max })
+}
+
+// Include the complete file, even INI sections we don't edit.
+fn file_hash(path: W, max: u32) -> Result<[u8; 32], u32> {
+    let data = Reader::open(path)?.read_all(HEAP.get(), 0..=max)?;
+    sha256(data.as_slice()).ok_or(ERROR_INVALID_DATA)
 }
 
 // Reuse the completed file. Never repeat the writer or remove the old file.
 fn move_staged(temp: W, dest: W, target: Destination) -> bool {
     let replace = !matches!(target, Destination::New);
     retry_conflict(|| unsafe {
-        // A sharing violation can give another writer time to restore an INI.
-        if let Destination::Profile(before) = target
-            && ini_hash(dest)? != before
+        if let Destination::Existing { digest, max } = target
+            && file_hash(dest, max)? != digest
         {
             return Ok(false);
         }
@@ -238,55 +252,64 @@ fn existing_file(path: W) -> Option<bool> {
     (attr & (1 | 16 | 0x400) == 0).then_some(true)
 }
 
+// Keep the read handle open through the INI move so the selector and
+// the bytes we decoded agree, even if another process tries to write.
+fn commit_matching_image(dest: W, raw: &[u8], commit_selector: impl FnOnce() -> bool) -> bool {
+    let Ok(guard) = Reader::open(dest) else {
+        return false;
+    };
+    let len = raw.len() as u32;
+    guard
+        .read_all(HEAP.get(), len..=len)
+        .is_ok_and(|data| data.as_slice() == raw)
+        && commit_selector()
+}
+
+// Only undo our own write. Retain the backup if restoration is blocked.
+fn rollback_image(dest: W, raw: &[u8], backup: Option<&Path>) {
+    let Some(digest) = sha256(raw) else { return };
+    let max = png::MAX_BYTES;
+    if let Some(backup) = backup {
+        move_staged(backup.as_ptr(), dest, Destination::Existing { digest, max });
+    } else if file_hash(dest, max) == Ok(digest) {
+        unsafe { DeleteFileW(dest) };
+    }
+}
+
 // An inactive side can still hold an earlier PNG after an interrupted
 // save or a damaged selector. Retain its bytes until the INI is committed.
 pub(super) fn stage_image(
     dir: W,
     dest: W,
-    write: impl FnOnce(W) -> bool,
+    raw: &[u8],
+    write: impl FnOnce(W, &[u8]) -> bool,
     commit_selector: impl FnOnce() -> bool,
 ) -> bool {
     let Some(exists) = existing_file(dest) else {
         return false;
     };
-    let backup = if exists {
+    let (backup, target) = if exists {
         let Some(backup) = temporary(dir, w!("bak")) else {
             return false;
         };
-        if unsafe { CopyFileW(dest, backup.as_ptr(), 0) } == 0 {
+        let Some(target) = snapshot(dest, backup.as_ptr(), png::MAX_BYTES) else {
             unsafe { DeleteFileW(backup.as_ptr()) };
             return false;
-        }
-        Some(backup)
+        };
+        (Some(backup), target)
     } else {
-        None
+        (None, Destination::New)
     };
     let installed = stage(dir, w!("cat"), |temp| {
-        let target = if exists {
-            Destination::Image
-        } else {
-            Destination::New
-        };
-        write(temp.as_ptr()) && move_staged(temp.as_ptr(), dest, target)
+        write(temp.as_ptr(), raw) && move_staged(temp.as_ptr(), dest, target)
     });
-    let committed = installed && commit_selector();
+    let committed = installed && commit_matching_image(dest, raw, commit_selector);
     if installed && !committed {
-        if let Some(backup) = backup {
-            // If another reader blocks restoration, leave the backup intact.
-            move_staged(backup.as_ptr(), dest, Destination::Image);
-        } else {
-            unsafe { DeleteFileW(dest) };
-        }
+        rollback_image(dest, raw, backup.as_ref());
     } else if let Some(backup) = backup {
         unsafe { DeleteFileW(backup.as_ptr()) };
     }
     committed
-}
-
-// Include every section and the original encoding, even keys we don't edit.
-fn ini_hash(path: W) -> Result<[u8; 32], u32> {
-    let data = Reader::open(path)?.read_all(HEAP.get(), 0..=u32::MAX)?;
-    sha256(data.as_slice()).ok_or(ERROR_INVALID_DATA)
 }
 
 pub(super) fn commit(write: impl FnOnce(&Path) -> bool) -> bool {
@@ -299,13 +322,10 @@ pub(super) fn commit(write: impl FnOnce(&Path) -> bool) -> bool {
     };
     stage(DIRECTORY.get().as_ptr(), w!("mkn"), |temp| {
         let target = if exists {
-            if unsafe { CopyFileW(path.as_ptr(), temp.as_ptr(), 0) } == 0 {
-                return false;
-            }
-            let Ok(hash) = ini_hash(temp.as_ptr()) else {
+            let Some(target) = snapshot(path.as_ptr(), temp.as_ptr(), u32::MAX) else {
                 return false;
             };
-            Destination::Profile(hash)
+            target
         } else {
             Destination::New
         };

@@ -52,9 +52,14 @@ pub(super) struct Sim {
     pub(super) changed_frame: Option<usize>,
     pub(super) data: isize,
     pub(super) selection: usize,
-    pub(super) second: bool,
+    pub(super) input: Option<&'static str>,
+    pub(super) edit: String,
+    pub(super) can_retry_save: bool,
+    pub(super) radio: [u32; 2],
+    pub(super) switch_to: Option<[u32; 2]>,
+    pub(super) invalidated_null: bool,
     pub(super) enabled: [bool; 12],
-    pub(super) dialog_result: isize,
+    pub(super) dialog_result: Option<isize>,
 }
 impl Sim {
     fn fail(&mut self, kind: &str) -> bool {
@@ -492,8 +497,15 @@ pub(in crate::desktop) unsafe fn SetWindowPos(
     sim(|s| s.positions += 1);
     1
 }
-pub(in crate::desktop) unsafe fn GetSystemMetrics(_: i32) -> i32 {
-    0
+pub(in crate::desktop) unsafe fn GetSystemMetrics(metric: i32) -> i32 {
+    let screen = sim(|s| s.work);
+    match metric {
+        76 => screen.left,
+        77 => screen.top,
+        78 => screen.right - screen.left,
+        79 => screen.bottom - screen.top,
+        _ => 0,
+    }
 }
 pub(in crate::desktop) unsafe fn GetCursorPos(p: *mut Point) -> i32 {
     unsafe { *p = sim(|s| s.cursor) };
@@ -626,7 +638,7 @@ pub(in crate::desktop) unsafe fn GetWindowLongPtrW(w: Handle, index: i32) -> isi
     }
 }
 pub(in crate::desktop) unsafe fn SetWindowLongPtrW(w: Handle, index: i32, value: isize) -> isize {
-    if w == 99 && index == USER_DATA {
+    if w == 99 && index == USER_DATA && !sim(|s| s.fail("dialog-data")) {
         sim(|s| s.data = value)
     }
     0
@@ -638,38 +650,65 @@ pub(in crate::desktop) unsafe fn DialogBoxParamW(
     callback: Proc,
     arg: isize,
 ) -> isize {
-    sim(|s| s.dialogs.push(id as usize));
-    if id as usize == 101 {
-        if sim(|s| s.fail("exit-name")) {
-            sim(|s| s.data = arg & 1);
-            READY.set(0);
-            callback(99, COMMAND, 1, 0);
-        }
-        return 0;
-    }
-    sim(|s| {
+    let input = sim(|s| {
+        s.dialogs.push(id as usize);
+        s.data = 0;
+        s.edit.clear();
+        s.can_retry_save = false;
+        s.radio = [0, 0];
         s.enabled.fill(false);
-        s.dialog_result = 0
+        s.dialog_result = None;
+        s.input.take()
     });
     callback(99, INIT, 0, arg);
-    for _ in 0..12 {
-        callback(99, 0x113, 2, 0);
+    if let Some(result) = sim(|s| s.dialog_result) {
+        return result;
     }
-    if MODAL.get() {
-        controller_proc(1, COMMAND, 1003, 0);
+    if id as usize == 101 {
+        let submit = sim(|s| {
+            if s.fail("exit-name") {
+                READY.set(0);
+                s.edit = "未確定".into();
+                return true;
+            }
+            if s.fail("lost-target") {
+                s.data = 0;
+            }
+            if let Some(value) = input {
+                s.edit = value.into();
+            }
+            input.is_some() || s.selection == 1
+        });
+        if submit {
+            callback(99, COMMAND, 1, 0);
+            sim(|s| s.can_retry_save = s.dialog_result.is_none());
+        }
+    } else {
+        for _ in 0..12 {
+            callback(99, 0x113, 2, 0);
+            if let Some(result) = sim(|s| s.dialog_result) {
+                return result;
+            }
+        }
+        if MODAL.get() {
+            controller_proc(1, COMMAND, 1003, 0);
+        }
+        let choice = sim(|s| {
+            if let Some(radio) = s.switch_to.take() {
+                s.radio = radio;
+            }
+            s.changed_frame = s.change_during_gallery;
+            s.selection
+        });
+        callback(99, COMMAND, choice, 0);
     }
-    let choice = sim(|s| {
-        s.changed_frame = s.change_during_gallery;
-        s.selection
-    });
-    callback(99, COMMAND, choice, 0);
-    if sim(|s| s.dialog_result) == 0 {
+    if sim(|s| s.dialog_result.is_none()) {
         callback(99, CLOSE, 0, 0);
     }
-    sim(|s| s.dialog_result)
+    sim(|s| s.dialog_result.unwrap())
 }
 pub(in crate::desktop) unsafe fn EndDialog(_: Handle, result: isize) -> i32 {
-    sim(|s| s.dialog_result = result);
+    sim(|s| s.dialog_result = Some(result));
     1
 }
 pub(in crate::desktop) unsafe fn GetDlgItemTextW(
@@ -678,10 +717,43 @@ pub(in crate::desktop) unsafe fn GetDlgItemTextW(
     text: *mut u16,
     cap: i32,
 ) -> u32 {
-    fill(text, cap as usize, "未確定")
+    sim(|s| {
+        if s.fail("read-name") {
+            return 0;
+        }
+        if s.fail("empty-read") {
+            return fill(text, cap as usize, "");
+        }
+        fill(text, cap as usize, &s.edit)
+    })
 }
-pub(in crate::desktop) unsafe fn SetDlgItemTextW(_: Handle, _: i32, _: W) -> i32 {
-    1
+pub(in crate::desktop) unsafe fn SetDlgItemTextW(_: Handle, id: i32, value: W) -> i32 {
+    sim(|s| {
+        if s.fail("set-text") {
+            return 0;
+        }
+        if id == 100 {
+            s.edit = string(value);
+        }
+        1
+    })
+}
+pub(in crate::desktop) unsafe fn SendDlgItemMessageW(
+    _: Handle,
+    id: i32,
+    msg: u32,
+    wp: usize,
+    _: isize,
+) -> isize {
+    assert_eq!(id, 100);
+    match msg {
+        0xc5 => {
+            assert_eq!(wp, 24);
+            0
+        }
+        0x0e => sim(|s| s.edit.encode_utf16().count() as isize),
+        _ => panic!("unexpected edit message {msg}"),
+    }
 }
 pub(in crate::desktop) unsafe fn SetWindowTextW(hwnd: Handle, title: W) -> i32 {
     sim(|s| s.titles[hwnd - 1] = string(title));
@@ -752,20 +824,32 @@ pub(in crate::desktop) unsafe fn Shell_NotifyIconW(op: u32, p: *mut Tray) -> i32
     })
 }
 pub(in crate::desktop) unsafe fn GetDlgItem(_: Handle, id: i32) -> Handle {
+    if id == 300 && sim(|s| s.fail("no-card")) {
+        return 0;
+    }
     id as usize
 }
 pub(in crate::desktop) unsafe fn CheckRadioButton(_: Handle, _: i32, _: i32, checked: i32) -> i32 {
-    sim(|s| s.second = checked == 201);
-    1
+    sim(|s| {
+        if s.fail("radio") {
+            return 0;
+        }
+        s.radio = [u32::from(checked == 200), u32::from(checked == 201)];
+        1
+    })
 }
-pub(in crate::desktop) unsafe fn IsDlgButtonChecked(_: Handle, _: i32) -> u32 {
-    u32::from(sim(|s| s.second))
+pub(in crate::desktop) unsafe fn IsDlgButtonChecked(_: Handle, id: i32) -> u32 {
+    sim(|s| s.radio[(id - 200) as usize])
 }
 pub(in crate::desktop) unsafe fn EnableWindow(id: Handle, on: i32) -> i32 {
+    if id == 0 {
+        return 0;
+    }
     sim(|s| s.enabled[id - 300] = on != 0);
     1
 }
-pub(in crate::desktop) unsafe fn InvalidateRect(_: Handle, _: *const Rect, _: i32) -> i32 {
+pub(in crate::desktop) unsafe fn InvalidateRect(hwnd: Handle, _: *const Rect, _: i32) -> i32 {
+    sim(|s| s.invalidated_null |= hwnd == 0);
     1
 }
 
@@ -911,7 +995,6 @@ pub(in crate::desktop) unsafe fn PostMessageW(_: Handle, msg: u32, wp: usize, _:
 unused_api! {
     DestroyWindow(Handle)->i32;
     PostQuitMessage(i32);
-    SendDlgItemMessageW(Handle,i32,u32,usize,isize)->isize;
     GetOpenFileNameW(*mut Picker)->i32;
     CommDlgExtendedError()->u32;
     WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;

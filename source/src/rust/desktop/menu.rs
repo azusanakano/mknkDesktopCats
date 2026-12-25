@@ -472,6 +472,5 @@ pub(super) fn command(id: u32) {
         }
         _ => return,
     }
-    visibility();
-    save_interactive();
+    save_visibility();
 }

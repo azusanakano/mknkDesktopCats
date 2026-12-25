@@ -2,7 +2,9 @@
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wide<const N: usize>(pub [u16; N]);
-pub type Name = Wide<25>;
+// UTF-16 code units, excluding the fixed record's trailing NUL.
+pub const NAME_LIMIT: usize = 24;
+pub type Name = Wide<{ NAME_LIMIT + 1 }>;
 pub type Label = Wide<128>;
 
 impl<const N: usize> Default for Wide<N> {
@@ -58,7 +60,7 @@ pub fn name(s: &[u16]) -> Option<Name> {
     while matches!(s.last(), Some(32 | 0x3000)) {
         s = &s[..s.len() - 1];
     }
-    if s.len() > 24
+    if s.len() > NAME_LIMIT
         || s.iter()
             .any(|&c| matches!(c, 0..=31 | 127 | 0x2028 | 0x2029))
         || char::decode_utf16(s.iter().copied()).any(|c| c.is_err())

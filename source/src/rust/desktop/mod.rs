@@ -66,6 +66,16 @@ static TASKBAR: Local<u32> = Local::new(0);
 static POLL: Local<u32> = Local::new(0);
 static MODAL: Local<bool> = Local::new(false);
 
+#[derive(Clone, Copy, Default)]
+#[repr(u8)]
+enum Placement {
+    #[default]
+    Confirmed,
+    Recheck,
+    // Keep saving the last confirmed point until the drop can be validated.
+    Dropped(Point),
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct Pet {
@@ -87,6 +97,7 @@ struct Pet {
     cursor: Point,
     drag_start: Point,
     drag_base: i32,
+    placement: Placement,
 }
 type Window = Local<Pet>;
 // Zero is the empty state for all handles, buffers and clocks.

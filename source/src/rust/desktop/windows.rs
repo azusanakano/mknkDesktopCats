@@ -24,52 +24,132 @@ fn monitor(handle: Handle) -> Option<Monitor> {
     };
     (handle != 0 && unsafe { GetMonitorInfoW(handle, &mut info) != 0 }).then_some(info)
 }
-pub(super) fn work(pet: &Window) -> Option<Rect> {
-    let m = pet.get().motion;
-    let rect = Rect {
-        left: m.x,
-        top: m.base_y,
-        right: m.x.saturating_add(size()),
-        bottom: m.base_y.saturating_add(ground(size())),
-    };
-    let area = monitor(unsafe { MonitorFromRect(&rect, 2) }).map_or_else(desktop, |i| i.work);
-    (area.left < area.right && area.top < area.bottom).then_some(area)
-}
-fn bounds(pet: &Window) -> Option<Rect> {
-    let mut r = work(pet)?;
-    r.right = (r.right - size()).max(r.left);
-    r.bottom = (r.bottom - ground(size())).max(r.top);
-    Some(r)
-}
-pub(super) fn clamp(pet: &Window) {
-    if let Some(r) = bounds(pet) {
-        pet.edit(|p| {
-            let m = &mut p.motion;
-            m.x = m.x.clamp(r.left, r.right);
-            m.base_y = m.base_y.clamp(r.top, r.bottom);
-            if p.dragging == 0 {
-                m.y = m.base_y - m.behavior.jump_offset(size());
-            }
-        });
+
+// Geometry and settings use the base of a jump, never the airborne window.
+impl Pet {
+    fn base_position(&self) -> Point {
+        Point {
+            x: self.motion.x,
+            y: self.motion.base_y,
+        }
+    }
+
+    pub(super) fn saved_position(&self) -> Point {
+        match self.placement {
+            Placement::Dropped(previous) => previous,
+            _ if self.dragging != 0 => Point {
+                x: self.drag_start.x,
+                y: self.drag_base,
+            },
+            _ => self.base_position(),
+        }
+    }
+
+    pub(super) fn confirm_position(&mut self, point: Point, side: i32) {
+        self.motion.x = point.x;
+        self.motion.base_y = point.y;
+        self.motion.y = point.y - self.motion.behavior.jump_offset(side);
+        self.placement = Placement::Confirmed;
     }
 }
+
+fn work_area(at: Point, side: i32) -> Option<Rect> {
+    let rect = Rect {
+        left: at.x,
+        top: at.y,
+        right: at.x.saturating_add(side),
+        bottom: at.y.saturating_add(ground(side)),
+    };
+    let area = monitor(unsafe { MonitorFromRect(&rect, 2) })?.work;
+    (area.left < area.right && area.top < area.bottom).then_some(area)
+}
+
+fn bounds(at: Point, side: i32) -> Option<Rect> {
+    let mut r = work_area(at, side)?;
+    r.right = (r.right - side).max(r.left);
+    r.bottom = (r.bottom - ground(side)).max(r.top);
+    Some(r)
+}
+
+fn fit(at: Point, side: i32) -> Option<Point> {
+    let r = bounds(at, side)?;
+    Some(Point {
+        x: at.x.clamp(r.left, r.right),
+        y: at.y.clamp(r.top, r.bottom),
+    })
+}
+
+// Complete a pending drag at the old size before preserving the center
+// and ground line. Only the caller installs the two prepared positions.
+pub(super) fn resized_positions(old: i32, new: i32) -> Option<[Point; 2]> {
+    let resize = |pet: &Window| {
+        let p = pet.get();
+        let mut at = p.base_position();
+        if p.dragging != 0 || matches!(p.placement, Placement::Dropped(_)) {
+            at = fit(at, old)?;
+        }
+        at.x += (old - new) / 2;
+        at.y += ground(old) - ground(new);
+        fit(at, new)
+    };
+    Some([resize(&PETS[0])?, resize(&PETS[1])?])
+}
+
+fn adjust_position(pet: &Window) -> bool {
+    let side = size();
+    let Some(point) = fit(pet.get().base_position(), side) else {
+        return false;
+    };
+    pet.edit(|p| p.confirm_position(point, side));
+    true
+}
+
+// A transient monitor failure must not strand a sleeping or hidden pet.
+fn check_positions(display_changed: bool) {
+    let [first, second] = PETS.each_ref().map(|pet| {
+        let p = pet.get();
+        if p.dragging != 0 || (!display_changed && matches!(p.placement, Placement::Confirmed)) {
+            return false;
+        }
+        let placed = adjust_position(pet);
+        if !placed && matches!(p.placement, Placement::Confirmed) {
+            pet.edit(|p| p.placement = Placement::Recheck);
+        }
+        if display_changed {
+            pet.edit(|p| p.rendered = 0);
+            render(pet);
+        }
+        placed && matches!(p.placement, Placement::Dropped(_))
+    });
+    if first || second {
+        save_settings();
+    }
+}
+
 fn finish(pet: &Window, release: bool) {
+    let previous = pet.get().saved_position();
     pet.edit(|p| p.dragging = 0);
+    if !adjust_position(pet) {
+        pet.edit(|p| p.placement = Placement::Dropped(previous));
+    }
     if release {
         unsafe {
             ReleaseCapture();
         }
     }
-    clamp(pet);
 }
-fn cancel(pet: &Window) {
+fn cancel(pet: &Window) -> bool {
     let p = pet.get();
-    if p.dragging != 0 {
-        finish(pet, unsafe { GetCapture() == p.hwnd })
+    if p.dragging == 0 {
+        return false;
     }
+    finish(pet, unsafe { GetCapture() == p.hwnd });
+    true
 }
 pub(super) fn cancel_drags() {
-    PETS.iter().for_each(cancel)
+    for pet in &PETS {
+        cancel(pet);
+    }
 }
 
 // Use one pair of grounded positions for first launch and recall. Keep
@@ -84,27 +164,27 @@ fn home_positions(area: Rect, side: i32) -> [Point; 2] {
     })
 }
 
+fn homes() -> Option<[Point; 2]> {
+    let side = size();
+    let area = work_area(PETS[0].get().base_position(), side)?;
+    Some(home_positions(area, side))
+}
+
 pub(super) fn reset() -> bool {
-    let Some(area) = work(&PETS[0]) else {
-        return false;
-    };
+    let Some(homes) = homes() else { return false };
     cancel_drags();
-    let homes = home_positions(area, size());
     for (i, pet) in PETS.iter().enumerate() {
         pet.edit(|p| {
             p.visible = 1;
             p.motion.direction = if i == 0 { 1 } else { -1 };
-            p.motion.x = homes[i].x;
-            p.motion.base_y = homes[i].y;
-            p.motion.y = p.motion.base_y - p.motion.behavior.jump_offset(size());
+            p.confirm_position(homes[i], size());
         });
     }
     true
 }
 pub(super) fn place() {
-    let Some(area) = work(&PETS[0]) else { return };
+    let Some(homes) = homes() else { return };
     let screen = desktop();
-    let homes = home_positions(area, size());
     for (i, pet) in PETS.iter().enumerate() {
         let saved = SETTINGS.get().positions[i];
         let point = if saved.x > screen.left - 500
@@ -116,12 +196,11 @@ pub(super) fn place() {
         } else {
             homes[i]
         };
-        pet.edit(|p| {
-            p.motion.x = point.x;
-            p.motion.base_y = point.y;
-        });
+        let Some(point) = fit(point, size()) else {
+            return;
+        };
+        pet.edit(|p| p.confirm_position(point, size()));
     }
-    PETS.iter().for_each(clamp);
     READY.set(1);
 }
 // A missing foreground window or an incomplete geometry query can be
@@ -171,12 +250,27 @@ pub(super) fn visibility() {
     apply_visibility();
 }
 
+// A user setting already requires one interactive save, even if applying
+// it also ends a drag. Automatic changes only save interrupted drags.
+pub(super) fn save_visibility() {
+    refresh_auto_hide();
+    sync_windows();
+    save_interactive();
+}
+
 fn apply_visibility() {
+    if sync_windows() {
+        save_settings();
+    }
+}
+
+fn sync_windows() -> bool {
+    let mut interrupted = false;
     let through = SETTINGS.get().through != 0;
     for pet in &PETS {
         let show = pet.get().visible != 0 && HIDDEN.get() == 0;
         if !show || through {
-            cancel(pet)
+            interrupted |= cancel(pet);
         }
         let p = pet.get();
         if p.hwnd == 0 {
@@ -204,6 +298,7 @@ fn apply_visibility() {
         }
     }
     refresh_timer();
+    interrupted
 }
 pub(super) fn active(p: &Pet) -> bool {
     p.visible != 0 && p.dragging == 0 && SETTINGS.get().paused == 0 && HIDDEN.get() == 0
@@ -239,10 +334,10 @@ pub(super) fn simulate(elapsed: u32, high: bool) {
 }
 pub(super) fn walk(pet: &Window, elapsed: u32) {
     let p = pet.get();
-    if !active(&p) || !p.motion.behavior.moving() {
+    if !active(&p) || !p.motion.behavior.moving() || matches!(p.placement, Placement::Dropped(_)) {
         return;
     }
-    if let Some(r) = bounds(pet) {
+    if let Some(r) = bounds(p.base_position(), size()) {
         let stride = if IMAGES[p.id as usize].get().source.origin == 1 {
             112
         } else {
@@ -286,6 +381,7 @@ pub(super) fn update() {
     if POLL.get() >= 500 {
         POLL.set(POLL.get() - 500);
         update::poll(now);
+        check_positions(false);
         if refresh_auto_hide() {
             apply_visibility();
             return;
@@ -433,8 +529,7 @@ pub(super) extern "win64" fn pet_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
         CLOSE => {
             update();
             pet.edit(|p| p.visible = 0);
-            visibility();
-            save_interactive();
+            save_visibility();
         }
         _ => return default(),
     }
@@ -461,13 +556,7 @@ pub(super) extern "win64" fn controller_proc(
         0x113 if READY.get() != 0 && wp == 1 => update(),
         0x7e | 0x1a if msg == 0x7e || wp == 0x2f => {
             if READY.get() != 0 {
-                for pet in &PETS {
-                    if pet.get().dragging == 0 {
-                        clamp(pet);
-                        pet.edit(|p| p.rendered = 0);
-                        render(pet);
-                    }
-                }
+                check_positions(true);
             }
         }
         COMMAND => {
@@ -490,8 +579,7 @@ pub(super) extern "win64" fn controller_proc(
                                 p.motion.love_ticks = 80;
                             })
                         }
-                        visibility();
-                        save_interactive();
+                        save_visibility();
                     }
                     _ => (),
                 }

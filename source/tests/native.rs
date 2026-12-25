@@ -63,6 +63,61 @@ fn pixels(block: &Block, count: usize) -> &[u8] {
     unsafe { std::slice::from_raw_parts(block.ptr, count * FRAME_BYTES) }
 }
 
+// Simulate a restore both before publishing an inactive PNG and while
+// committing its INI selector. Neither step may silently mix the two saves.
+fn concurrent_png_restore(dir: &std::path::Path) {
+    let dest = dir.join("inactive.png");
+    let original = fs::read("build/assets/yuri_walk8.png").unwrap();
+    let restored = fs::read("build/assets/yuri_all.png").unwrap();
+    let selected = fs::read("build/assets/onyankopon_walk8.png").unwrap();
+    fs::write(&dest, &original).unwrap();
+    let mut published = false;
+    let accepted = stage_image(
+        DIRECTORY.get().as_ptr(),
+        path(&dest).as_ptr(),
+        &selected,
+        |temp, raw| {
+            assert!(png::write_staged(temp, raw));
+            fs::write(&dest, &restored).unwrap();
+            true
+        },
+        || {
+            published = true;
+            true
+        },
+    );
+    assert!(!accepted, "overwrote a restored PNG");
+    assert!(
+        !published,
+        "committed the selector after a conflicting restore"
+    );
+    assert!(fs::read(&dest).unwrap() == restored);
+    let mut write_error = None;
+    let saved = png::load(
+        w!("build\\assets\\onyankopon_walk8.png"),
+        DIRECTORY.get().as_ptr(),
+        path(&dest).as_ptr(),
+        None,
+        || {
+            write_error = fs::write(&dest, &restored)
+                .err()
+                .and_then(|e| e.raw_os_error());
+            true
+        },
+    );
+    assert!(saved.is_ok());
+    assert_eq!(
+        write_error,
+        Some(32),
+        "PNG must be read-only during selector commit"
+    );
+    assert!(
+        fs::read(&dest).unwrap() == selected,
+        "published a different image"
+    );
+    fs::remove_file(&dest).unwrap();
+}
+
 fn blocked_png_restore(dir: &std::path::Path) {
     use std::os::windows::fs::OpenOptionsExt;
     let original = dir.join("existing.png");
@@ -508,6 +563,7 @@ fn windows_png_library_migration_and_recovery() {
     computer_menu();
     codec(dir);
     blocked_png_restore(dir);
+    concurrent_png_restore(dir);
     ini(w!("other"), w!("keep"), w!("42"));
     load_settings();
     let s = SETTINGS.get();

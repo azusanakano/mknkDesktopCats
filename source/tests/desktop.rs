@@ -149,7 +149,161 @@ fn single_threaded_windows_scenarios() {
         restoration_during_retry(),
         "overwrote a restored profile on retry"
     );
+    missing_work_area();
+    unconfirmed_drag_position();
+    display_change_recovery();
     drawing::scenarios();
+}
+
+fn unconfirmed_drag_position() {
+    for end in [LEFT_UP, LOST_CAPTURE] {
+        interaction();
+        POLL.set(0);
+        SETTINGS.edit(|s| s.paused = 1);
+        let saved = || {
+            sim(|s| {
+                ["yuri-x", "yuri-y"].map(|key| {
+                    std::str::from_utf8(&s.settings[key])
+                        .unwrap()
+                        .parse::<i32>()
+                        .unwrap()
+                })
+            })
+        };
+        mouse(0x201, 150, 150);
+        mouse(0x200, 1900, 1060);
+        command(1008);
+        let during = saved();
+        if end == LOST_CAPTURE {
+            sim(|s| s.captured = 0);
+        }
+        fail("monitor", 1);
+        mouse(end, 1900, 1060);
+        assert_eq!(sim(|s| s.captured), 0);
+        assert_eq!(PETS[0].get().dragging, 0);
+        let after = saved();
+        let before = sim(|s| s.writes);
+        // A second failure must neither lose the pending drop nor write again.
+        fail("monitor", 1);
+        tick(250);
+        tick(250);
+        assert_eq!(sim(|s| s.writes), before);
+        tick(250);
+        tick(250);
+        assert_eq!(
+            (during, after, saved()),
+            ([100, 100], [100, 100], [1696, 896])
+        );
+        let m = PETS[0].get().motion;
+        assert_eq!((m.x, m.y, m.base_y), (1696, 896, 896));
+        tick(250);
+        tick(250);
+        assert_eq!(sim(|s| s.writes) - before, 11);
+        load_settings();
+        place();
+        assert_eq!(PETS[0].get().motion.x, 1696);
+    }
+}
+
+fn display_change_recovery() {
+    for (msg, wp, nth, waiting) in [(0x7e, 0, 1, [100, -224]), (0x1a, 0x2f, 2, [-224, 110])] {
+        interaction();
+        POLL.set(0);
+        SETTINGS.edit(|s| s.paused = 1);
+        PETS[1].edit(|p| p.visible = 0);
+        let xs = || PETS.each_ref().map(|pet| pet.get().motion.x);
+        sim(|s| s.work.right = 0);
+        fail("monitor", nth);
+        controller_proc(0, msg, wp, 0);
+        assert_eq!(xs(), waiting);
+        tick(250);
+        tick(250);
+        assert_eq!(xs(), [-224, -224], "missed a work area change while paused");
+        area();
+    }
+}
+
+// A valid virtual desktop is not a substitute for either monitor's work area.
+fn missing_work_area() {
+    interaction();
+    SETTINGS.edit(|s| s.positions = [Point { x: -650, y: 75 }, Point { x: 715, y: 92 }]);
+    let before = sim(|s| s.settings.clone());
+    for nth in 1..=3 {
+        READY.set(0);
+        fail("monitor", nth);
+        place();
+        save_settings();
+        assert_eq!(
+            READY.get(),
+            0,
+            "placed cats after monitor query {nth} failed"
+        );
+        assert!(sim(|s| s.settings == before), "stored incomplete positions");
+    }
+    place();
+    assert_eq!(READY.get(), 1);
+    let positions = || {
+        PETS.each_ref()
+            .map(|p| (p.get().motion.x, p.get().motion.y))
+    };
+    let original = [(-650, 75), (715, 92)];
+    assert_eq!(positions(), original);
+    fail("monitor", 1);
+    assert!(!reset(), "recalled cats without a work area");
+    assert_eq!(positions(), original);
+}
+
+// The timer, the last mouse message and action commands can all notice
+// fullscreen while the first cat still owns the mouse capture.
+fn fullscreen_drag() {
+    for cause in ["timer", "release", "action"] {
+        interaction();
+        let pet = &PETS[0];
+        pet.edit(|p| p.hwnd = 1);
+        SETTINGS.edit(|s| s.auto_hide = 1);
+        POLL.set(0);
+        mouse(0x201, 150, 150);
+        mouse(0x200, 230, 170);
+        assert_eq!(pet.get().dragging, 1);
+        sim(|s| {
+            s.foreground = APP_WINDOW;
+            s.foreground_rect = s.work;
+        });
+        let before = sim(|s| s.writes);
+        if cause == "action" {
+            command(1121);
+        } else {
+            POLL.set(499);
+            sim(|s| s.time += 1);
+            if cause == "release" {
+                mouse(LEFT_UP, 235, 175);
+            } else {
+                update();
+            }
+        }
+        let p = pet.get();
+        assert_eq!((p.dragging, HIDDEN.get(), p.motion.love_ticks), (0, 1, 0));
+        sim(|s| {
+            assert_eq!(s.captured, 0);
+            assert_eq!(s.writes - before, 11, "lost drag on {cause}");
+            assert_eq!(
+                s.settings["yuri-x"],
+                if cause == "release" { b"185" } else { b"180" }
+            );
+            assert_eq!(
+                s.settings["yuri-y"],
+                if cause == "release" { b"125" } else { b"120" }
+            );
+            s.foreground = unsafe { GetDesktopWindow() };
+        });
+        tick(250);
+        tick(250);
+        assert_eq!(HIDDEN.get(), 0);
+        assert_eq!(sim(|s| s.writes) - before, 11);
+        sim(|s| s.foreground = 0);
+        destroy_surface(pet);
+    }
+    interaction();
 }
 
 fn second_cat_input() -> bool {

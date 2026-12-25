@@ -113,7 +113,7 @@ pub(super) fn current(cat: usize) -> Name {
     }
 }
 fn normalized(raw: Name) -> Option<Name> {
-    if raw.0[24] != 0 {
+    if raw.0[crate::text::NAME_LIMIT] != 0 {
         return None;
     }
     crate::text::name(&raw.0)

@@ -290,6 +290,80 @@ fn slot_changed_during_copy() {
     });
 }
 
+// Capture the choice before a bad target could replace a live PNG.
+fn gallery_targets() {
+    sim(|s| s.selection = 300);
+    for (kind, nth, radio) in [
+        ("dialog-data", 1, None),
+        ("set-text", 1, None),
+        ("radio", 1, None),
+        ("set-text", 2, None),
+        ("set-text", 3, None),
+        ("neither", 1, Some([0, 0])),
+        ("both", 1, Some([1, 1])),
+        ("no-card", 1, None),
+        ("no-card", 2, None),
+    ] {
+        if radio.is_none() {
+            fail(kind, nth);
+        }
+        let warnings = sim(|s| {
+            s.switch_to = radio;
+            s.messages.len()
+        });
+        assert!(gallery::open(1).is_none(), "accepted {kind} #{nth}");
+        sim(|s| {
+            assert!(s.failure.is_none() && !s.invalidated_null);
+            assert_eq!(s.messages.len(), warnings + 1, "{kind} #{nth}");
+        });
+    }
+}
+
+fn rename_dialog() {
+    assert_eq!(rename(1, wide!("月")), OK);
+    let names = [current(0), current(1)];
+    let saved = sim(|s| s.settings.clone());
+    for (kind, nth, input) in [
+        ("dialog-data", 1, Some("新しい名前")),
+        ("lost-target", 1, Some("新しい名前")),
+        ("set-text", 1, Some("新しい名前")),
+        ("set-text", 2, Some("新しい名前")),
+        ("set-text", 3, None),
+        ("read-name", 1, Some("新しい名前")),
+        ("empty-read", 1, Some("新しい名前")),
+        ("move", 1, Some("新しい名前")),
+    ] {
+        let warnings = sim(|s| {
+            s.selection = 1;
+            s.input = input;
+            s.messages.len()
+        });
+        fail(kind, nth);
+        command(1311);
+        assert_eq!([current(0), current(1)], names, "{kind} #{nth}");
+        sim(|s| {
+            assert!(s.failure.is_none() && s.stage.is_none());
+            assert_eq!(s.settings, saved, "{kind} #{nth}");
+            assert_eq!(s.messages.len(), warnings + 1, "{kind} #{nth}");
+            let retryable = matches!(kind, "move" | "read-name" | "empty-read");
+            assert_eq!(s.can_retry_save, retryable, "{kind} #{nth}");
+            if retryable {
+                assert_eq!(s.edit, "新しい名前");
+            }
+        });
+    }
+    let full = "1234567890123456789012🐾";
+    sim(|s| s.input = Some(full));
+    command(1311);
+    load_live_records();
+    assert_eq!(string(current(1).as_ptr()), full);
+    sim(|s| s.input = Some(""));
+    command(1311);
+    load_live_records();
+    assert_eq!(string(current(1).as_ptr()), "オニャンコポン");
+    assert_eq!(string(current(0).as_ptr()), "雪&あめ🐾");
+}
+
 fn gallery_and_png() {
     let [a, b] = &PETS;
     SETTINGS.edit(|s| s.paused = 1);
@@ -353,13 +427,15 @@ fn gallery_and_png() {
     slot_changed_during_copy();
     command(1302);
     assert_eq!(IMAGES[0].get().count, 0);
+    gallery_targets();
+    rename_dialog();
     begin(a, SIT);
     begin(b, SLEEP);
     sim(|s| s.selection = 2);
     command(1471);
     assert_eq!(IMAGES[1].get().count, 0);
     assert_eq!(SETTINGS.get().paused, 1);
-    assert!(sim(|s| s.enabled[..2] == [true, true] && s.second));
+    assert!(sim(|s| s.enabled[..2] == [true, true] && s.radio == [0, 1]));
     // An edit in any pose between preview and click must leave both cats alone.
     let before = sim(|s| s.settings.clone());
     let old_name = current(1);
@@ -405,7 +481,9 @@ fn gallery_and_png() {
         assert_eq!(current(1), old_name);
         sim(|s| assert_eq!(s.settings, before));
     }
-    command(1471);
+    // The current radio choice takes precedence over the opening target.
+    sim(|s| s.switch_to = Some([0, 1]));
+    command(1470);
     assert_eq!(IMAGES[1].get().count, 31);
     assert_eq!(string(current(1).as_ptr()), "雪&あめ🐾");
     assert_eq!(IMAGES[0].get().count, 0);
@@ -525,6 +603,36 @@ fn change_during_computer() {
     }
 }
 
+fn resize_during_drag() {
+    interaction();
+    let pet = &PETS[0];
+    pet.edit(|p| p.hwnd = 1);
+    begin(pet, JUMP);
+    simulate(1000, false);
+    SETTINGS.edit(|s| s.paused = 1);
+    mouse(0x201, 150, 150);
+    mouse(0x200, 1900, 1060);
+    let before = sim(|s| s.writes);
+    for nth in 1..=3 {
+        fail("monitor", nth);
+        command(1005);
+        assert_eq!(
+            (size(), pet.get().dragging, sim(|s| s.captured)),
+            (224, 1, 1)
+        );
+        assert_eq!(sim(|s| s.writes), before);
+    }
+    command(1005);
+    assert_eq!(
+        (size(), pet.get().dragging, sim(|s| s.captured)),
+        (176, 0, 0)
+    );
+    let m = pet.get().motion;
+    assert_eq!((m.x, m.base_y, m.y), (1720, 935, 935 - 176 / 3));
+    PETS.iter().for_each(destroy_surface);
+    interaction();
+}
+
 pub(super) fn scenarios() {
     interaction();
     let bundle = std::fs::read("build/assets/sprites.rle").unwrap();
@@ -533,6 +641,8 @@ pub(super) fn scenarios() {
     assert!(!decode(&bundle));
     assert!(decode(&bundle));
     assert!(!decode(&bundle));
+    fullscreen_drag();
+    resize_during_drag();
     for index in 0..3 {
         SETTINGS.edit(|s| s.size = index);
         heart(size() as usize);
@@ -577,10 +687,10 @@ pub(super) fn scenarios() {
         stationary(cat)
     }
     let before = PETS.each_ref().map(|p| p.get().surface.pixels);
-    for kind in ["screen", "dc", "bitmap", "select"] {
+    for kind in ["monitor", "screen", "dc", "bitmap", "select"] {
         for nth in [1, 2] {
             fail(kind, nth);
-            assert!(!resize(1));
+            assert!(!resize(1), "accepted resize after {kind} failure #{nth}");
             assert_eq!(size(), 288);
             assert_eq!(PETS.each_ref().map(|p| p.get().surface.pixels), before);
             assert_eq!(sim(|s| (s.bitmaps, s.screens, s.dcs)), (2, 0, 2));

@@ -5,7 +5,6 @@ use crate::catalog::{FIRST, Grid, THUMB, thumbnail};
 use core::cell::OnceCell;
 
 imports! {
-    GetDlgItem(Handle,i32)->Handle;
     CheckRadioButton(Handle,i32,i32,i32)->i32;
     IsDlgButtonChecked(Handle,i32)->u32;
     EnableWindow(Handle,i32)->i32;
@@ -81,33 +80,57 @@ struct Gallery {
     cards: [Card; SLOTS],
     choice: Cell<Option<usize>>,
 }
+const TARGETS: [i32; 2] = [200, 201];
+
+// Both initialization and a later click require exactly one selected cat.
+fn selected_target(hwnd: Handle) -> Option<usize> {
+    match TARGETS.map(|id| unsafe { IsDlgButtonChecked(hwnd, id) }) {
+        [1, 0] => Some(0),
+        [0, 1] => Some(1),
+        _ => None,
+    }
+}
+
 impl Gallery {
     fn get(&self, id: i32) -> Option<&Card> {
         self.cards.get(self.grid.slot(id)?)
     }
-    fn init(&self, hwnd: Handle) {
-        unsafe {
-            for i in 0..2 {
-                let mut text = label(i, true, &[]);
-                if PETS[i].get().visible == 0 {
-                    text.push(wide!("  非表示"), false)
-                }
-                SetDlgItemTextW(hwnd, 200 + i as i32, text.as_ptr());
+    fn init_targets(&self, hwnd: Handle) -> bool {
+        for (i, id) in TARGETS.into_iter().enumerate() {
+            let mut text = label(i, true, &[]);
+            if PETS[i].get().visible == 0 {
+                text.push(wide!("  非表示"), false)
             }
-            CheckRadioButton(hwnd, 200, 201, 200 + self.target as i32);
+            if unsafe { SetDlgItemTextW(hwnd, id, text.as_ptr()) } == 0 {
+                return false;
+            }
+        }
+        unsafe {
+            CheckRadioButton(hwnd, TARGETS[0], TARGETS[1], TARGETS[self.target]) != 0
+                && selected_target(hwnd) == Some(self.target)
+        }
+    }
+
+    fn init(&self, hwnd: Handle) -> bool {
+        if !self.init_targets(hwnd) {
+            return false;
+        }
+        unsafe {
             for i in 0..self.grid.count.max(4).next_multiple_of(4) {
                 let id = FIRST + i as i32;
                 let button = GetDlgItem(hwnd, id);
-                if button == 0 {
-                    continue;
-                }
                 if let Some(card) = self.get(id) {
+                    if button == 0 {
+                        return false;
+                    }
                     let mut text = Label::from(number(card.slot as i32 + 1).units());
                     text.push(wide!("　"), false);
                     text.push(card.name().units(), true);
-                    SetDlgItemTextW(hwnd, id, text.as_ptr());
+                    if SetDlgItemTextW(hwnd, id, text.as_ptr()) == 0 {
+                        return false;
+                    }
                     EnableWindow(button, 0);
-                } else {
+                } else if button != 0 {
                     ShowWindow(button, 0);
                 }
             }
@@ -115,6 +138,7 @@ impl Gallery {
                 while self.load_next(hwnd) {}
             }
         }
+        true
     }
     fn load_next(&self, hwnd: Handle) -> bool {
         for (i, &slot) in self.grid.slots().iter().enumerate() {
@@ -122,9 +146,13 @@ impl Gallery {
             if card.preview.get().is_some() {
                 continue;
             }
-            let _ = card.preview.set(card.load());
             unsafe {
                 let control = GetDlgItem(hwnd, FIRST + i as i32);
+                if control == 0 {
+                    EndDialog(hwnd, -1);
+                    return false;
+                }
+                let _ = card.preview.set(card.load());
                 EnableWindow(control, card.enabled() as i32);
                 InvalidateRect(control, null(), 0);
             }
@@ -258,10 +286,11 @@ extern "win64" fn dialog(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize 
     };
     match msg {
         INIT => {
-            unsafe {
-                SetWindowLongPtrW(hwnd, USER_DATA, lp);
+            if !bind_dialog(hwnd, lp) || !view.init(hwnd) {
+                unsafe {
+                    EndDialog(hwnd, -1);
+                }
             }
-            view.init(hwnd);
         }
         0x113 if wp == LOAD_TIMER => {
             if !view.load_next(hwnd) {
@@ -284,8 +313,11 @@ extern "win64" fn dialog(hwnd: Handle, msg: u32, wp: usize, lp: isize) -> isize 
                 return 0;
             };
             if card.enabled() {
-                let second = unsafe { IsDlgButtonChecked(hwnd, 201) == 1 };
-                view.choice.set(view.grid.choice(wp as i32, second));
+                let Some(target) = selected_target(hwnd) else {
+                    message(hwnd, w!("切り替える猫を1匹選んでください。"), CAPTION, 0);
+                    return 1;
+                };
+                view.choice.set(view.grid.choice(wp as i32, target == 1));
                 unsafe {
                     EndDialog(hwnd, 1);
                 }

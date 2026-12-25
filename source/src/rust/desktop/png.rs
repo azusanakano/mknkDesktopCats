@@ -228,6 +228,8 @@ fn decode(heap: Handle, data: &[u8], expected: Option<SheetId>) -> Result<Decode
     }
 }
 
+pub(super) const MAX_BYTES: u32 = 32 * 1024 * 1024;
+
 fn read(heap: Handle, file: W) -> Result<FileBytes, i32> {
     let handle = Reader::open(file).map_err(|e| {
         if e == ERROR_FILE_NOT_FOUND {
@@ -237,7 +239,7 @@ fn read(heap: Handle, file: W) -> Result<FileBytes, i32> {
         }
     })?;
     handle
-        .read_all(heap, 45..=32 * 1024 * 1024)
+        .read_all(heap, 45..=MAX_BYTES)
         .map_err(|_| READ_ERROR)
 }
 
@@ -268,7 +270,14 @@ pub(super) fn load(
     let file_bytes = read(heap, file)?;
     let raw = file_bytes.as_slice();
     let decoded = decode(heap, raw, expected)?;
-    let write = |temp| unsafe {
+    if !dest.is_null() && !stage_image(dir, dest, raw, write_staged, commit_selector) {
+        return Err(SAVE_ERROR);
+    }
+    Ok(decoded)
+}
+
+pub(super) fn write_staged(temp: W, raw: &[u8]) -> bool {
+    unsafe {
         let handle = CreateFileW(temp, 0x40000000, 0, 0, 3, 0, 0);
         if handle == usize::MAX {
             return false;
@@ -277,9 +286,5 @@ pub(super) fn load(
         let len = raw.len() as u32;
         let ok = WriteFile(handle, raw.as_ptr(), len, &mut written, 0) != 0 && written == len;
         CloseHandle(handle) != 0 && ok
-    };
-    if !dest.is_null() && !stage_image(dir, dest, write, commit_selector) {
-        return Err(SAVE_ERROR);
     }
-    Ok(decoded)
 }

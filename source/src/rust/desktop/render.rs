@@ -221,6 +221,9 @@ pub(super) fn resize(index: i32) -> bool {
     if old == new {
         return true;
     }
+    let Some(positions) = resized_positions(old, new) else {
+        return false;
+    };
     let Some(first) = Surface::prepare(new) else {
         return false;
     };
@@ -230,14 +233,9 @@ pub(super) fn resize(index: i32) -> bool {
     };
     cancel_drags();
     SETTINGS.edit(|s| s.size = index);
-    for (pet, s) in PETS.iter().zip([first, second]) {
-        s.install(pet);
-        pet.edit(|p| {
-            p.motion.x += (old - new) / 2;
-            p.motion.base_y += ground(old) - ground(new);
-            p.motion.y = p.motion.base_y;
-        });
-        clamp(pet);
+    for ((pet, surface), point) in PETS.iter().zip([first, second]).zip(positions) {
+        surface.install(pet);
+        pet.edit(|p| p.confirm_position(point, new));
     }
     true
 }
