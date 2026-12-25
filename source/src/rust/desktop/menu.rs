@@ -1,4 +1,5 @@
 //! Notification icon, context menu and native dialogs.
+use super::autostart::Registration;
 use super::*;
 use crate::behavior::{ACTION_COUNT, supports_action};
 
@@ -35,7 +36,8 @@ pub(super) fn label(cat: usize, numbered: bool, suffix: &[u16]) -> Label {
     s
 }
 fn title(menu: bool) -> Label {
-    if NAMES.iter().all(|n| n.get().empty()) {
+    let unsaved = settings_unsaved();
+    if !unsaved && (0..2).all(|cat| custom_name(cat).empty()) {
         return Label::from(&DEFAULT_TITLE_W);
     }
     let mut s = Label::default();
@@ -43,6 +45,9 @@ fn title(menu: bool) -> Label {
     s.push(wide!(" ＆ "), false);
     s.push(current(1).units(), menu);
     s.push(wide!(concat!("  v", env!("CATS_VERSION"))), false);
+    if unsaved {
+        s.push(wide!("（設定未保存）"), false);
+    }
     s
 }
 
@@ -114,40 +119,28 @@ pub(super) fn remove_tray() {
     }
 }
 
-const RUN_KEY: W = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const USER: Handle = 0x80000001u32 as i32 as isize as usize;
-fn autostart() -> bool {
-    let (mut key, mut len, mut kind) = (0, 0, 0);
-    unsafe {
-        if RegOpenKeyExW(USER, RUN_KEY, 0, 1, &mut key) != 0 {
-            return false;
-        }
-        let ok = RegQueryValueExW(key, PRODUCT, null_mut(), &mut kind, null_mut(), &mut len) == 0;
-        RegCloseKey(key);
-        ok && kind == 1 && len > 2
+fn toggle_startup(shown: Option<&Registration>) {
+    let state = autostart::registration();
+    if shown.is_some_and(|previous| *previous != state) {
+        tell(
+            w!("自動起動の登録が変わりました。メニューを開き直して確認してください。"),
+            PRODUCT,
+        );
+        return;
     }
-}
-fn set_autostart(enable: bool) -> bool {
-    let mut key = 0;
-    unsafe {
-        if RegCreateKeyExW(USER, RUN_KEY, 0, null_mut(), 0, 3, 0, &mut key, null_mut()) != 0 {
-            return false;
-        }
-        let ok = if enable {
-            let mut line = [0u16; 920];
-            line[0] = 34;
-            let n = GetModuleFileNameW(0, line[1..].as_mut_ptr(), 895);
-            if n == 0 || n >= 895 {
-                false
-            } else {
-                line[n as usize + 1] = 34;
-                RegSetValueExW(key, PRODUCT, 0, 1, line.as_ptr().cast(), (n + 3) * 2) == 0
-            }
-        } else {
-            matches!(RegDeleteValueW(key, PRODUCT), 0 | 2)
-        };
-        RegCloseKey(key);
-        ok
+    if matches!(state, Registration::Other { .. })
+        && (message(
+            CONTROLLER.get(),
+            w!("別の場所または異なる起動設定が登録されています。現在のアプリで上書きしますか？"),
+            PRODUCT,
+            4 | 0x100,
+        ) != 6
+            || READY.get() == 0)
+    {
+        return;
+    }
+    if !autostart::toggle(&state) {
+        tell(w!("自動起動の設定を変更できませんでした。"), PRODUCT);
     }
 }
 
@@ -303,6 +296,55 @@ fn edit_menus(menu: Handle) {
         submenu(menu, names, RENAME);
     }
 }
+
+const STARTUP: u32 = 1011;
+
+fn startup_item(menu: Handle) -> Registration {
+    let startup = autostart::registration();
+    let text = match startup {
+        Registration::Other { .. } => w!("Windowsと同時に起動（別の登録あり）…"),
+        Registration::Unavailable => w!("Windowsと同時に起動（確認できません）"),
+        _ => w!("Windowsと同時に起動"),
+    };
+    if startup == Registration::Unavailable {
+        disabled(menu, text);
+    } else {
+        item(menu, STARTUP, text, startup == Registration::Current);
+    }
+    startup
+}
+
+fn choose_item(menu: Handle, point: Point, startup: &Registration) {
+    const TPM_RIGHTBUTTON: u32 = 2;
+    const TPM_NONOTIFY: u32 = 0x80;
+    const TPM_RETURNCMD: u32 = 0x100;
+    let hwnd = CONTROLLER.get();
+    let selected = unsafe {
+        SetForegroundWindow(hwnd);
+        // Return the item without posting a second WM_COMMAND. Keep the
+        // registration that produced the check mark until the choice is known.
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            null(),
+        );
+        PostMessageW(hwnd, 0, 0, 0);
+        DestroyMenu(menu);
+        id
+    };
+    if selected > 0 && READY.get() != 0 {
+        if selected as u32 == STARTUP {
+            modal_command(STARTUP, Some(startup));
+        } else {
+            unsafe { PostMessageW(hwnd, COMMAND, selected as usize, 0) };
+        }
+    }
+}
+
 pub(super) fn context_menu(cat: usize) {
     let mut point = Point::default();
     if MODAL.get() || READY.get() == 0 || unsafe { GetCursorPos(&mut point) == 0 } {
@@ -356,7 +398,7 @@ pub(super) fn context_menu(cat: usize) {
         }
     }
     divider(menu);
-    item(menu, 1011, w!("Windowsと同時に起動"), autostart());
+    let startup = startup_item(menu);
     item(menu, 1012, w!("全画面中は隠す"), s.auto_hide != 0);
     item(menu, 1013, w!("2匹を呼び戻す"), false);
     divider(menu);
@@ -374,34 +416,36 @@ pub(super) fn context_menu(cat: usize) {
     }
     item(menu, 1200, w!("バージョン情報…"), false);
     item(menu, 1014, w!("終了"), false);
-    unsafe {
-        let hwnd = CONTROLLER.get();
-        SetForegroundWindow(hwnd);
-        TrackPopupMenu(menu, 2, point.x, point.y, 0, hwnd, null());
-        PostMessageW(hwnd, 0, 0, 0);
-        DestroyMenu(menu);
-    }
+    choose_item(menu, point, &startup);
 }
 
 #[path = "dialogs.rs"]
 mod dialogs;
 pub(super) use dialogs::{about, cat_command};
 
-pub(super) fn command(id: u32) {
+// Keep all commands that may re-enter the controller under the same guard.
+fn modal_command(id: u32, shown: Option<&Registration>) -> bool {
     if MODAL.0.replace(true) {
-        return;
+        return true;
     }
-    if id == 1014 {
-        update::begin_exit();
-        unsafe {
-            DestroyWindow(CONTROLLER.get());
+    let handled = match id {
+        1014 => {
+            update::begin_exit();
+            unsafe { DestroyWindow(CONTROLLER.get()) };
+            true
         }
-        MODAL.set(false);
-        return;
-    }
-    let handled = about(id) || update::command(id) || cat_command(id);
+        STARTUP => {
+            toggle_startup(shown);
+            true
+        }
+        _ => about(id) || update::command(id) || cat_command(id),
+    };
     MODAL.set(false);
-    if handled {
+    handled
+}
+
+pub(super) fn command(id: u32) {
+    if modal_command(id, None) {
         return;
     }
     // Charge elapsed time to the previous pause, action and visibility state.
@@ -420,11 +464,6 @@ pub(super) fn command(id: u32) {
             }
         }
         1008..=1010 => SETTINGS.edit(|s| s.speed = (id - 1008) as i32),
-        1011 => {
-            if !set_autostart(!autostart()) {
-                tell(w!("自動起動の設定を変更できませんでした。"), PRODUCT)
-            }
-        }
         1012 => SETTINGS.edit(|s| s.auto_hide ^= 1),
         1013 => {
             if !reset() {
@@ -434,5 +473,5 @@ pub(super) fn command(id: u32) {
         _ => return,
     }
     visibility();
-    save_settings();
+    save_interactive();
 }

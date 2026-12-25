@@ -60,9 +60,6 @@ const _: () =
 imports! {
     GetOpenFileNameW(*mut Picker)->i32;
     CommDlgExtendedError()->u32;
-    GetFileSizeEx(Handle,*mut i64)->i32;
-    ReadFile(Handle,*mut u8,u32,*mut u32,usize)->i32;
-    WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;
     SHCreateMemStream(*const u8,u32)->*mut Stream;
     GdiplusStartup(*mut usize,*const Startup,usize)->i32;
     GdiplusShutdown(usize);
@@ -231,7 +228,7 @@ fn decode(heap: Handle, data: &[u8], expected: Option<SheetId>) -> Result<Decode
     }
 }
 
-fn read(heap: Handle, file: W) -> Result<(Block, usize), i32> {
+fn read(heap: Handle, file: W) -> Result<FileBytes, i32> {
     let handle = Reader::open(file).map_err(|e| {
         if e == ERROR_FILE_NOT_FOUND {
             MISSING
@@ -239,15 +236,9 @@ fn read(heap: Handle, file: W) -> Result<(Block, usize), i32> {
             READ_ERROR
         }
     })?;
-    unsafe {
-        let (mut len, mut got) = (0, 0);
-        let result = (GetFileSizeEx(handle.0, &mut len) != 0
-            && (45..=32 * 1024 * 1024).contains(&len))
-        .then(|| Block::new(heap, len as usize))
-        .flatten()
-        .filter(|b| ReadFile(handle.0, b.ptr, len as u32, &mut got, 0) != 0 && got == len as u32);
-        result.map(|b| (b, len as usize)).ok_or(READ_ERROR)
-    }
+    handle
+        .read_all(heap, 45..=32 * 1024 * 1024)
+        .map_err(|_| READ_ERROR)
 }
 
 pub(super) fn open(file: W) -> Result<Decoded, i32> {
@@ -274,20 +265,17 @@ pub(super) fn load(
         }
         return Ok(Decoded { count, pixels, id });
     }
-    let (raw, len) = read(heap, file)?;
-    let decoded = decode(
-        heap,
-        unsafe { core::slice::from_raw_parts(raw.ptr, len) },
-        expected,
-    )?;
+    let file_bytes = read(heap, file)?;
+    let raw = file_bytes.as_slice();
+    let decoded = decode(heap, raw, expected)?;
     let write = |temp| unsafe {
         let handle = CreateFileW(temp, 0x40000000, 0, 0, 3, 0, 0);
         if handle == usize::MAX {
             return false;
         }
         let mut written = 0;
-        let ok =
-            WriteFile(handle, raw.ptr, len as u32, &mut written, 0) != 0 && written == len as u32;
+        let len = raw.len() as u32;
+        let ok = WriteFile(handle, raw.as_ptr(), len, &mut written, 0) != 0 && written == len;
         CloseHandle(handle) != 0 && ok
     };
     if !dest.is_null() && !stage_image(dir, dest, write, commit_selector) {

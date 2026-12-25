@@ -153,6 +153,7 @@ fn free(ptr: *mut u8) {
     })
 }
 
+mod autostart;
 mod cpu;
 mod profile;
 mod update;

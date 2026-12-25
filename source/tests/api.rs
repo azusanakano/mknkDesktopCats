@@ -31,6 +31,7 @@ pub(super) struct Sim {
     pub(super) settings: Ini,
     pub(super) stage: Option<Ini>,
     reading_ini: bool,
+    reading_stage: bool,
     pub(super) move_errors: Vec<u32>,
     last_error: u32,
     pub(super) writes: usize,
@@ -39,6 +40,11 @@ pub(super) struct Sim {
     pub(super) notified: Vec<(u32, usize, String)>,
     pub(super) titles: [String; 2],
     pub(super) items: Vec<(usize, u32, String)>,
+    pub(super) startup_path: Option<String>,
+    pub(super) startup_checked: Option<bool>,
+    pub(super) change_startup_in_menu: Option<Option<String>>,
+    pub(super) menu_choice: Option<i32>,
+    pub(super) posted: Option<usize>,
     pub(super) dialogs: Vec<usize>,
     pub(super) messages: Vec<(usize, String, String, usize)>,
     pub(super) image_count: i32,
@@ -288,7 +294,8 @@ pub(in crate::desktop) unsafe fn CreateFileW(
     );
     sim(|s| {
         assert!(!s.reading_ini);
-        if string(file) == TMP {
+        s.reading_stage = string(file) == TMP;
+        if s.reading_stage {
             assert!(s.stage.is_some());
             if s.fail("lock-stage") {
                 s.last_error = 33;
@@ -304,6 +311,37 @@ pub(in crate::desktop) unsafe fn CreateFileW(
         s.reading_ini = true;
         INI_HANDLE
     })
+}
+fn ini_bytes(handle: Handle) -> Vec<u8> {
+    assert_eq!(handle, INI_HANDLE);
+    sim(|s| {
+        assert!(s.reading_ini);
+        let ini = if s.reading_stage {
+            s.stage.as_ref().unwrap()
+        } else {
+            &s.settings
+        };
+        format!("{ini:?}").into_bytes()
+    })
+}
+pub(in crate::desktop) unsafe fn GetFileSizeEx(handle: Handle, out: *mut i64) -> i32 {
+    unsafe { *out = ini_bytes(handle).len() as i64 };
+    1
+}
+pub(in crate::desktop) unsafe fn ReadFile(
+    handle: Handle,
+    out: *mut u8,
+    len: u32,
+    count: *mut u32,
+    _: usize,
+) -> i32 {
+    let bytes = ini_bytes(handle);
+    assert_eq!(len as usize, bytes.len());
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        *count = len;
+    }
+    1
 }
 pub(in crate::desktop) unsafe fn CloseHandle(handle: Handle) -> i32 {
     assert_eq!(handle, INI_HANDLE);
@@ -355,6 +393,11 @@ pub(in crate::desktop) unsafe fn MoveFileExW(src: W, dst: W, flags: u32) -> i32 
     assert_eq!(string(dst), string(PROFILE.get().as_ptr()));
     sim(|s| {
         assert_eq!(flags, 8 | u32::from(!s.settings.is_empty()));
+        if s.fail("profile-restored") {
+            s.settings.insert("restored".into(), b"keep".to_vec());
+            s.last_error = 32;
+            return 0;
+        }
         if let Some(error) = s.move_errors.pop() {
             s.last_error = error;
             return 0;
@@ -456,11 +499,11 @@ pub(in crate::desktop) unsafe fn GetCursorPos(p: *mut Point) -> i32 {
     unsafe { *p = sim(|s| s.cursor) };
     1
 }
-pub(in crate::desktop) unsafe fn ClientToScreen(_: Handle, p: *mut Point) -> i32 {
+pub(in crate::desktop) unsafe fn ClientToScreen(hwnd: Handle, p: *mut Point) -> i32 {
     if sim(|s| s.fail("position")) {
         return 0;
     }
-    let m = PETS[0].get().motion;
+    let m = PETS[hwnd - 1].get().motion;
     unsafe {
         (*p).x += m.x;
         (*p).y += m.y
@@ -498,6 +541,12 @@ pub(in crate::desktop) unsafe fn CreatePopupMenu() -> Handle {
     1
 }
 pub(in crate::desktop) unsafe fn AppendMenuW(_: Handle, flags: u32, id: usize, label: W) -> i32 {
+    if id == 1011 {
+        sim(|s| s.startup_checked = Some(flags & 8 != 0));
+    } else if string(label) == "Windowsと同時に起動（確認できません）" {
+        assert_ne!(flags & 1, 0);
+        sim(|s| s.startup_checked = Some(false));
+    }
     sim(|s| s.items.push((id, flags, string(label))));
     1
 }
@@ -558,6 +607,13 @@ pub(in crate::desktop) unsafe fn MessageBoxIndirectW(p: *const MessageBox) -> i3
         READY.set(0);
         return 6;
     }
+    if sim(|s| s.fail("startup-changed")) {
+        sim(|s| s.startup_path = Some(r#""C:\Third\mknkDesktopCats.exe""#.into()));
+        return 6;
+    }
+    if sim(|s| s.fail("confirm-yes")) {
+        return 6;
+    }
     7
 }
 pub(in crate::desktop) unsafe fn GetWindowLongPtrW(w: Handle, index: i32) -> isize {
@@ -566,7 +622,7 @@ pub(in crate::desktop) unsafe fn GetWindowLongPtrW(w: Handle, index: i32) -> isi
     } else if w == 99 {
         sim(|s| s.data)
     } else {
-        PETS[0].ptr() as isize
+        PETS[w - 1].ptr() as isize
     }
 }
 pub(in crate::desktop) unsafe fn SetWindowLongPtrW(w: Handle, index: i32, value: isize) -> isize {
@@ -721,24 +777,143 @@ macro_rules! unused_api {
         }
     )*}
 }
+pub(in crate::desktop) unsafe fn CompareStringOrdinal(
+    a: W,
+    n: i32,
+    b: W,
+    m: i32,
+    ignore: i32,
+) -> i32 {
+    assert_eq!(ignore, 1);
+    let text = |s: W, k: i32| {
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(s, k as usize) })
+            .to_lowercase()
+    };
+    if text(a, n) == text(b, m) { 2 } else { 1 }
+}
+pub(in crate::desktop) unsafe fn GetModuleFileNameW(_: Handle, out: *mut u16, cap: u32) -> u32 {
+    fill(out, cap as usize, r"C:\Now\mknkDesktopCats.exe")
+}
+pub(in crate::desktop) unsafe fn RegOpenKeyExW(
+    _: Handle,
+    _: W,
+    _: u32,
+    _: u32,
+    key: *mut Handle,
+) -> i32 {
+    unsafe {
+        *key = 3;
+    }
+    0
+}
+pub(in crate::desktop) unsafe fn RegCloseKey(_: Handle) -> i32 {
+    0
+}
+pub(in crate::desktop) unsafe fn RegCreateKeyExW(
+    _: Handle,
+    _: W,
+    _: u32,
+    _: *mut u16,
+    _: u32,
+    _: u32,
+    _: usize,
+    key: *mut Handle,
+    _: *mut u32,
+) -> i32 {
+    unsafe {
+        *key = 3;
+    }
+    0
+}
+pub(in crate::desktop) unsafe fn RegDeleteValueW(_: Handle, n: W) -> i32 {
+    assert_eq!(string(n), "mknkDesktopCats");
+    sim(|s| s.startup_path = None);
+    0
+}
+pub(in crate::desktop) unsafe fn RegSetValueExW(
+    _: Handle,
+    n: W,
+    _: u32,
+    kind: u32,
+    data: *const u8,
+    len: u32,
+) -> i32 {
+    assert_eq!((string(n), kind), ("mknkDesktopCats".to_owned(), 1));
+    let line = string(data.cast());
+    assert_eq!(len as usize, (line.encode_utf16().count() + 1) * 2);
+    sim(|s| s.startup_path = Some(line));
+    0
+}
+pub(in crate::desktop) unsafe fn RegQueryValueExW(
+    _: Handle,
+    n: W,
+    _: *mut u32,
+    kind: *mut u32,
+    out: *mut u8,
+    len: *mut u32,
+) -> i32 {
+    assert_eq!(string(n), "mknkDesktopCats");
+    let Some(value) = sim(|s| s.startup_path.clone()) else {
+        return 2;
+    };
+    let bytes: Vec<u8> = value
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    unsafe {
+        *kind = 1;
+        if !out.is_null() {
+            if (*len as usize) < bytes.len() {
+                return 234;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        }
+        *len = bytes.len() as u32;
+    }
+    0
+}
+pub(in crate::desktop) unsafe fn SetForegroundWindow(_: Handle) -> i32 {
+    1
+}
+pub(in crate::desktop) unsafe fn TrackPopupMenu(
+    _: Handle,
+    flags: u32,
+    _: i32,
+    _: i32,
+    _: i32,
+    _: Handle,
+    _: *const Rect,
+) -> i32 {
+    let choice = sim(|s| {
+        if let Some(value) = s.change_startup_in_menu.take() {
+            s.startup_path = value;
+            1011
+        } else {
+            s.menu_choice.take().unwrap_or(0)
+        }
+    });
+    if flags & 0x100 != 0 {
+        return choice;
+    }
+    if choice != 0 && flags & 0x80 == 0 {
+        sim(|s| s.posted = Some(choice as usize));
+    }
+    1
+}
+pub(in crate::desktop) unsafe fn PostMessageW(_: Handle, msg: u32, wp: usize, _: isize) -> i32 {
+    if msg == COMMAND {
+        sim(|s| s.posted = Some(wp));
+    }
+    1
+}
+
 unused_api! {
-    GetModuleFileNameW(Handle,*mut u16,u32)->u32;
     DestroyWindow(Handle)->i32;
     PostQuitMessage(i32);
-    TrackPopupMenu(Handle,u32,i32,i32,i32,Handle,*const Rect)->i32;
-    SetForegroundWindow(Handle)->i32;
-    PostMessageW(Handle,u32,usize,isize)->i32;
     SendDlgItemMessageW(Handle,i32,u32,usize,isize)->isize;
-    RegCreateKeyExW(Handle,W,u32,*mut u16,u32,u32,usize,*mut Handle,*mut u32)->i32;
-    RegOpenKeyExW(Handle,W,u32,u32,*mut Handle)->i32;
-    RegQueryValueExW(Handle,W,*mut u32,*mut u32,*mut u8,*mut u32)->i32;
-    RegCloseKey(Handle)->i32;
-    RegDeleteValueW(Handle,W)->i32;
-    RegSetValueExW(Handle,W,u32,u32,*const u8,u32)->i32;
     GetOpenFileNameW(*mut Picker)->i32;
     CommDlgExtendedError()->u32;
-    GetFileSizeEx(Handle,*mut i64)->i32;
-    ReadFile(Handle,*mut u8,u32,*mut u32,usize)->i32;
     WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;
     SHCreateMemStream(*const u8,u32)->*mut Stream;
     GdiplusStartup(*mut usize,*const Startup,usize)->i32;

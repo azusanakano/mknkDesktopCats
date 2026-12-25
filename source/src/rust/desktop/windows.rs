@@ -357,9 +357,13 @@ pub(super) fn end_drag(pet: &Window, msg: u32) {
         pet.edit(|p| p.motion.love_ticks = 70);
         begin(pet, PAW);
     }
-    save_settings();
     render(pet);
     refresh_timer();
+    if msg == LEFT_UP {
+        save_interactive();
+    } else {
+        save_settings();
+    }
 }
 fn hit(hwnd: Handle, point: Point, p: Pet) -> isize {
     if SETTINGS.get().through != 0 {
@@ -430,7 +434,7 @@ pub(super) extern "win64" fn pet_proc(hwnd: Handle, msg: u32, wp: usize, lp: isi
             update();
             pet.edit(|p| p.visible = 0);
             visibility();
-            save_settings();
+            save_interactive();
         }
         _ => return default(),
     }
@@ -487,7 +491,7 @@ pub(super) extern "win64" fn controller_proc(
                             })
                         }
                         visibility();
-                        save_settings();
+                        save_interactive();
                     }
                     _ => (),
                 }

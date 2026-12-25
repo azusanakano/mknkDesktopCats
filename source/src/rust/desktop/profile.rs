@@ -23,6 +23,19 @@ pub(super) struct Settings {
 }
 local!(SETTINGS:Settings=unsafe{core::mem::zeroed()});
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveState {
+    Saved,
+    PendingWarning,
+    Warned,
+}
+
+static SAVE_STATE: Local<SaveState> = Local::new(SaveState::Saved);
+
+pub(super) fn settings_unsaved() -> bool {
+    SAVE_STATE.get() != SaveState::Saved
+}
+
 fn absolute(path: &[u16]) -> bool {
     match path {
         [65..=90 | 97..=122, 58, 47 | 92, ..] => true,
@@ -64,7 +77,7 @@ pub(super) fn load_profile() -> Result<[i32; 2], u32> {
         open_profile(&path)?
     };
     load_settings();
-    load_names();
+    load_live_records();
     load_library();
     Ok([restore(0), restore(1)])
 }
@@ -128,11 +141,34 @@ pub(super) fn save_settings() {
         b.motion.x,
         b.motion.base_y,
     ];
-    commit(|path| {
+    let saved = commit(|path| {
         KEYS.into_iter().zip(values).all(|(key, value)| unsafe {
             WritePrivateProfileStringW(SECTION, key, number(value).as_ptr(), path.as_ptr()) != 0
         })
     });
+    let next = match (saved, SAVE_STATE.get()) {
+        (true, _) => SaveState::Saved,
+        (false, SaveState::Saved) => SaveState::PendingWarning,
+        (false, state) => state,
+    };
+    if SAVE_STATE.0.replace(next) != next {
+        refresh_tip();
+    }
+}
+
+// Keep shutdown non-interactive. Warn once until a later save succeeds.
+pub(super) fn save_interactive() {
+    save_settings();
+    if READY.get() != 0 && SAVE_STATE.get() == SaveState::PendingWarning && !MODAL.0.replace(true) {
+        SAVE_STATE.set(SaveState::Warned);
+        tell(
+            w!(
+                "設定を保存できませんでした。変更は現在の起動中のみ有効です。空き容量と書き込み権限を確認してください。次の設定変更時と終了時に再試行します。"
+            ),
+            PRODUCT,
+        );
+        MODAL.set(false);
+    }
 }
 
 // Bound retries on the UI thread. Only retry the failing Windows operation.
@@ -148,17 +184,32 @@ fn retry_conflict<T>(mut attempt: impl FnMut() -> Result<T, u32>) -> Result<T, u
     attempt()
 }
 
+// A new file must never overwrite an existing one. For an INI replacement
+// the digest is mandatory. Image rollback uses the saved copy instead.
+enum Destination {
+    New,
+    Image,
+    Profile([u8; 32]),
+}
+
 // Reuse the completed file. Never repeat the writer or remove the old file.
-fn move_staged(temp: W, dest: W, replace: bool) -> bool {
+fn move_staged(temp: W, dest: W, target: Destination) -> bool {
+    let replace = !matches!(target, Destination::New);
     retry_conflict(|| unsafe {
+        // A sharing violation can give another writer time to restore an INI.
+        if let Destination::Profile(before) = target
+            && ini_hash(dest)? != before
+        {
+            return Ok(false);
+        }
         // MOVEFILE_WRITE_THROUGH, optionally MOVEFILE_REPLACE_EXISTING.
         if MoveFileExW(temp, dest, 8 | u32::from(replace)) != 0 {
-            Ok(())
+            Ok(true)
         } else {
             Err(GetLastError())
         }
     })
-    .is_ok()
+    .unwrap_or(false)
 }
 
 fn temporary(dir: W, prefix: W) -> Option<Path> {
@@ -167,11 +218,11 @@ fn temporary(dir: W, prefix: W) -> Option<Path> {
     (id != 0).then_some(temp)
 }
 
-fn stage(dir: W, prefix: W, dest: W, replace: bool, write: impl FnOnce(&Path) -> bool) -> bool {
+fn stage(dir: W, prefix: W, publish: impl FnOnce(&Path) -> bool) -> bool {
     let Some(temp) = temporary(dir, prefix) else {
         return false;
     };
-    if write(&temp) && move_staged(temp.as_ptr(), dest, replace) {
+    if publish(&temp) {
         return true;
     }
     unsafe { DeleteFileW(temp.as_ptr()) };
@@ -210,12 +261,19 @@ pub(super) fn stage_image(
     } else {
         None
     };
-    let installed = stage(dir, w!("cat"), dest, exists, |temp| write(temp.as_ptr()));
+    let installed = stage(dir, w!("cat"), |temp| {
+        let target = if exists {
+            Destination::Image
+        } else {
+            Destination::New
+        };
+        write(temp.as_ptr()) && move_staged(temp.as_ptr(), dest, target)
+    });
     let committed = installed && commit_selector();
     if installed && !committed {
         if let Some(backup) = backup {
             // If another reader blocks restoration, leave the backup intact.
-            move_staged(backup.as_ptr(), dest, true);
+            move_staged(backup.as_ptr(), dest, Destination::Image);
         } else {
             unsafe { DeleteFileW(dest) };
         }
@@ -223,6 +281,12 @@ pub(super) fn stage_image(
         unsafe { DeleteFileW(backup.as_ptr()) };
     }
     committed
+}
+
+// Include every section and the original encoding, even keys we don't edit.
+fn ini_hash(path: W) -> Result<[u8; 32], u32> {
+    let data = Reader::open(path)?.read_all(HEAP.get(), 0..=u32::MAX)?;
+    sha256(data.as_slice()).ok_or(ERROR_INVALID_DATA)
 }
 
 pub(super) fn commit(write: impl FnOnce(&Path) -> bool) -> bool {
@@ -233,15 +297,20 @@ pub(super) fn commit(write: impl FnOnce(&Path) -> bool) -> bool {
     let Some(exists) = existing_file(path.as_ptr()) else {
         return false;
     };
-    stage(
-        DIRECTORY.get().as_ptr(),
-        w!("mkn"),
-        path.as_ptr(),
-        exists,
-        |temp| {
-            (!exists || unsafe { CopyFileW(path.as_ptr(), temp.as_ptr(), 0) != 0 }) && write(temp)
-        },
-    )
+    stage(DIRECTORY.get().as_ptr(), w!("mkn"), |temp| {
+        let target = if exists {
+            if unsafe { CopyFileW(path.as_ptr(), temp.as_ptr(), 0) } == 0 {
+                return false;
+            }
+            let Ok(hash) = ini_hash(temp.as_ptr()) else {
+                return false;
+            };
+            Destination::Profile(hash)
+        } else {
+            Destination::New
+        };
+        write(temp) && move_staged(temp.as_ptr(), path.as_ptr(), target)
+    })
 }
 
 // Only the three fixed, padding-free UTF-16 record types implement this

@@ -1,5 +1,5 @@
 //! No Windows handles or callbacks cross into the simulation.
-use crate::behavior::{ALERT, Behavior, JUMP, RUN, TICK, TYPE, WALK};
+use crate::behavior::{ALERT, Behavior, COMPUTER, JUMP, RUN, TICK, WALK};
 use crate::gait::{Gait, reference_advance, reference_step_pixels, run_advance, uses_run_gait};
 
 const RUN_STRIDE: u32 = 144;
@@ -69,9 +69,9 @@ impl Motion {
     fn respond_to_cpu(&mut self, activity: Activity) {
         match (self.control, activity) {
             (Control::Automatic, Activity::HighCpu) => match self.behavior.state {
-                JUMP => {} // Finish the current jump before typing.
-                TYPE => self.control = Control::Cpu,
-                _ => self.begin(TYPE, Control::Cpu),
+                JUMP => {} // Finish the current jump before using the computer.
+                COMPUTER => self.control = Control::Cpu,
+                _ => self.begin(COMPUTER, Control::Cpu),
             },
             (Control::Cpu, Activity::Normal | Activity::Basic) => {
                 self.begin(WALK, Control::Automatic)
@@ -95,7 +95,7 @@ impl Motion {
             {
                 // Take over at the exact boundary, before a random jump can
                 // start. Keep any partial tick from this timer callback.
-                self.behavior.begin(TYPE);
+                self.behavior.begin(COMPUTER);
                 self.control = Control::Cpu;
             } else {
                 self.behavior.tick(activity != Activity::Basic);
@@ -209,11 +209,29 @@ pub fn motion_walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::behavior::{PAW, SIT, TYPE};
     use Activity::*;
 
     #[test]
+    fn high_cpu_switches_plain_typing_but_keeps_a_mouse_sequence_in_progress() {
+        let mut a = Motion::default();
+        let mut b = Motion::default();
+        let mut meeting = Meeting::default();
+        a.begin(TYPE, Control::Automatic);
+        b.begin(COMPUTER, Control::Automatic);
+        motion_simulate(&mut a, &mut b, &mut meeting, [Normal; 2], 224, 3_717);
+        motion_simulate(&mut a, &mut b, &mut meeting, [HighCpu; 2], 224, 0);
+        assert_eq!((a.behavior.state, a.behavior.elapsed), (COMPUTER, 0));
+        assert_eq!(
+            (b.behavior.state, b.behavior.elapsed, b.behavior_ms),
+            (COMPUTER, 74, 17)
+        );
+        motion_simulate(&mut a, &mut b, &mut meeting, [Normal; 2], 224, 0);
+        assert_eq!((a.behavior.state, b.behavior.state), (WALK, WALK));
+    }
+
+    #[test]
     fn busy_handoff_keeps_the_remainder_and_never_draws_an_extra_action() {
-        use crate::behavior::{COMPUTER, PAW, SIT};
         for (state, owner) in [
             (JUMP, Control::Automatic),
             (JUMP, Control::User),
@@ -221,7 +239,7 @@ mod tests {
             (SIT, Control::User),
             (TYPE, Control::User),
             (COMPUTER, Control::User),
-            (TYPE, Control::Cpu),
+            (COMPUTER, Control::Cpu),
         ] {
             let mut a = Motion::default();
             a.begin(state, owner);
@@ -240,7 +258,7 @@ mod tests {
             run(&mut a, HighCpu, 2 * TICK + 17);
             assert_eq!(
                 (a.behavior.state, a.behavior.elapsed, a.behavior_ms),
-                (TYPE, 1, 17)
+                (COMPUTER, 1, 17)
             );
             assert_eq!((a.behavior.random, a.y), (2, a.base_y));
             run(&mut a, Normal, 0);

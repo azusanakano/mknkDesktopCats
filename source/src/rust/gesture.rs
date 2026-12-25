@@ -5,6 +5,7 @@ use crate::sprites::SIDE;
 #[path = "computer.rs"]
 mod computer;
 pub type Pixel = [u8; 4];
+pub(crate) const VISIBLE_ALPHA: u8 = 20;
 
 const BLINK: i32 = 1;
 const ROLL: i32 = 2;
@@ -112,6 +113,24 @@ impl Pose {
             _ => return Self::Rest,
         }
         Self::Head(h)
+    }
+
+    fn pixel(&self, src: &[Pixel], x: i32, y: i32, ony: bool) -> Pixel {
+        let mut sample = Sample {
+            x: x * 64,
+            y: y * 64,
+            crease: 0,
+        };
+        match self {
+            Self::Computer(scene) => return scene.pixel(src, x, y),
+            Self::Head(head) if y < 245 && x < 307 => sample.head(head, ony, x, y),
+            Self::Paw(lift) if x < 200 && (187..350).contains(&y) => sample.paw(ony, x, y, *lift),
+            Self::Keys(phase) if (171..294).contains(&x) && (263..326).contains(&y) => {
+                sample.keystroke(x, y, *phase)
+            }
+            _ => return src[y as usize * SIDE + x as usize],
+        }
+        sample.pixel(src)
     }
 }
 
@@ -240,8 +259,35 @@ impl Sample {
     }
 }
 
+fn source_x(px: usize, size: usize, left: bool) -> usize {
+    let x = px * SIDE / size;
+    if left { SIDE - 1 - x } else { x }
+}
+
+// Only used if every normal point sample missed. Keep each cell's most
+// opaque source pixel intact, including its premultiplied color.
+fn render_thin(src: &[Pixel], size: usize, left: bool, mut write: impl FnMut(usize, Pixel)) {
+    let cell = |i: usize| i * SIDE / size..(i + 1) * SIDE / size;
+    for py in 0..size {
+        for px in 0..size {
+            let mut best = [0; 4];
+            for y in cell(py) {
+                for x in cell(px) {
+                    let pixel = src[y * SIDE + x];
+                    if pixel[3] > best[3] {
+                        best = pixel;
+                    }
+                }
+            }
+            let dest_x = if left { size - 1 - px } else { px };
+            write(py * size + dest_x, best);
+        }
+    }
+}
+
 // Both directions use canonical coordinates, including the keyboard.
-// Rendering to a sink also works with a newly allocated, uninitialized DIB.
+// The indexed sink can point at an uninitialized DIB. If every sample misses,
+// the fallback overwrites the whole buffer before presentation.
 pub fn render(
     src: &[Pixel],
     size: usize,
@@ -251,35 +297,17 @@ pub fn render(
     mut write: impl FnMut(usize, Pixel),
 ) {
     let pose = Pose::from_key(key);
+    let mut visible = false;
     for py in 0..size {
         let y = (py * SIDE / size) as i32;
         for px in 0..size {
-            let x = px * SIDE / size;
-            let x = if left { SIDE - 1 - x } else { x } as i32;
-            let mut sample = Sample {
-                x: x * 64,
-                y: y * 64,
-                crease: 0,
-            };
-            let i = py * size + px;
-            match &pose {
-                Pose::Computer(scene) => {
-                    write(i, scene.pixel(src, x, y));
-                    continue;
-                }
-                Pose::Head(head) if y < 245 && x < 307 => sample.head(head, ony, x, y),
-                Pose::Paw(lift) if x < 200 && (187..350).contains(&y) => {
-                    sample.paw(ony, x, y, *lift)
-                }
-                Pose::Keys(phase) if (171..294).contains(&x) && (263..326).contains(&y) => {
-                    sample.keystroke(x, y, *phase)
-                }
-                _ => {
-                    write(i, src[y as usize * SIDE + x as usize]);
-                    continue;
-                }
-            }
-            write(i, sample.pixel(src));
+            let x = source_x(px, size, left) as i32;
+            let pixel = pose.pixel(src, x, y, ony);
+            visible |= pixel[3] >= VISIBLE_ALPHA;
+            write(py * size + px, pixel);
         }
+    }
+    if size < SIDE && !visible {
+        render_thin(src, size, left, write);
     }
 }

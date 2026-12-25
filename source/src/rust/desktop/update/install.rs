@@ -44,13 +44,28 @@ pub(super) struct Target {
 fn identify(file: &Reader) -> Option<FileInfo> {
     let mut data: FileInfo = unsafe { core::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(file.0, &mut data) } == 0
-        || data.attributes & (1 | 16 | 0x400) != 0
+        || data.attributes & (16 | 0x400) != 0
     {
         return None;
     }
-    // Indexing or reading the file must not invalidate its identity.
+    // Access time is volatile. NORMAL is the placeholder for no other attributes.
     data.accessed = [0; 2];
+    data.attributes &= !0x80;
     Some(data)
+}
+
+impl Target {
+    fn matches(&self, current: &Reader) -> bool {
+        // Remember the startup identity even when read-only. Only accept the
+        // original file, and only while the read-only flag is clear.
+        let mut expected = self.original;
+        expected.attributes &= !1;
+        identify(current) == Some(expected)
+    }
+
+    pub(super) fn writable(&self) -> bool {
+        Reader::open(self.path.as_ptr()).is_ok_and(|file| self.matches(&file))
+    }
 }
 
 pub(super) fn target() -> Option<Target> {
@@ -74,7 +89,7 @@ fn disposition(file: &Reader, delete: bool) -> bool {
 }
 
 pub(super) fn prepare(target: &Target, release: Release, bytes: &mut [u8]) -> Result<Reader, ()> {
-    if !release.matches(bytes) {
+    if !target.writable() || !release.matches(bytes) {
         return Err(());
     }
     let mut temp = target.path;
@@ -92,11 +107,11 @@ pub(super) fn prepare(target: &Target, release: Release, bytes: &mut [u8]) -> Re
         }
         let mut n = 0;
         let size = bytes.len() as u32;
-        if png::WriteFile(handle, bytes.as_ptr(), size, &mut n, 0) == 0
+        if WriteFile(handle, bytes.as_ptr(), size, &mut n, 0) == 0
             || n != size
             || FlushFileBuffers(handle) == 0
             || SetFilePointerEx(handle, 0, 0, 0) == 0
-            || png::ReadFile(handle, bytes.as_mut_ptr(), size, &mut n, 0) == 0
+            || ReadFile(handle, bytes.as_mut_ptr(), size, &mut n, 0) == 0
             || n != size
             || sha256(bytes) != Some(release.digest)
         {
@@ -142,7 +157,7 @@ pub(super) fn apply_with(
         return Err(path);
     }
     let old = Reader(raw);
-    if identify(&old) != Some(target.original) || !disposition(&ready, false) {
+    if !target.matches(&old) || !disposition(&ready, false) {
         return Err(path);
     }
     let moved = rename_file(&old, &backup);

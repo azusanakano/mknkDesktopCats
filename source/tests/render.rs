@@ -443,7 +443,7 @@ fn cpu_gestures() {
     for pet in &PETS {
         assert_eq!(
             (pet.get().frame, pet.get().pose),
-            (14, gesture::gesture_pose(TYPE, 3))
+            (14, gesture::gesture_pose(COMPUTER, 3))
         );
     }
     assert_ne!(a.get().pose, 0);
@@ -454,9 +454,9 @@ fn cpu_gestures() {
         tick(50);
         assert_eq!(
             b.get().motion.behavior.state,
-            if n == 31 { TYPE } else { WALK }
+            if n == 31 { COMPUTER } else { WALK }
         );
-        assert_eq!(a.get().motion.behavior.state, TYPE);
+        assert_eq!(a.get().motion.behavior.state, COMPUTER);
         assert_eq!(dispatch(1133), n == 31);
         if n == 31 {
             render(b);

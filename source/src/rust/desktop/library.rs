@@ -59,7 +59,41 @@ const _: () =
 
 pub(super) static IMAGES: [Local<Image>; 2] =
     [Local::new(Image::builtin(0)), Local::new(Image::builtin(1))];
-pub(super) static NAMES: [Local<Name>; 2] = [const { Local::new(Wide([0; 25])) }; 2];
+// Keep the exact records we saw, including missing legacy keys and damaged values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LiveRecord {
+    name: Result<Option<Name>, ()>,
+    image: Result<Option<Source>, ()>,
+}
+static LIVE: [Local<LiveRecord>; 2] = [const {
+    Local::new(LiveRecord {
+        name: Ok(None),
+        image: Ok(None),
+    })
+}; 2];
+
+impl LiveRecord {
+    fn read(cat: usize, path: &Path) -> Self {
+        Self {
+            name: read_record(path, SECTION, NAME_KEYS[cat]),
+            image: read_record(path, SECTION, IMAGE_KEYS[cat]),
+        }
+    }
+    fn unchanged(cat: usize, path: &Path) -> bool {
+        Self::read(cat, path) == LIVE[cat].get()
+    }
+}
+
+pub(super) fn custom_name(cat: usize) -> Name {
+    LIVE[cat]
+        .get()
+        .name
+        .ok()
+        .flatten()
+        .and_then(normalized)
+        .unwrap_or_default()
+}
+
 pub(super) static LIBRARY: [Local<Saved>; SLOTS] =
     [const { Local::new(unsafe { core::mem::zeroed() }) }; SLOTS];
 // Even if decoding the live PNG failed, a retry must stage on the other side.
@@ -71,7 +105,7 @@ const SAVED: W = w!("saved-cats");
 pub(super) const ORIGINAL: [&[u16]; 2] = [wide!("ゆりちゃん"), wide!("オニャンコポン")];
 
 pub(super) fn current(cat: usize) -> Name {
-    let name = NAMES[cat].get();
+    let name = custom_name(cat);
     if name.empty() {
         Name::from(ORIGINAL[cat])
     } else {
@@ -84,19 +118,13 @@ fn normalized(raw: Name) -> Option<Name> {
     }
     crate::text::name(&raw.0)
 }
-pub(super) fn load_names() {
-    for cat in 0..2 {
-        NAMES[cat].set(
-            read_record(&PROFILE.get(), SECTION, NAME_KEYS[cat])
-                .ok()
-                .flatten()
-                .and_then(normalized)
-                .unwrap_or_default(),
-        );
+pub(super) fn load_live_records() {
+    let path = PROFILE.get();
+    for (cat, saved) in LIVE.iter().enumerate() {
+        saved.set(LiveRecord::read(cat, &path));
     }
 }
-pub(super) fn publish(cat: usize, name: Name) {
-    NAMES[cat].set(name);
+fn refresh_name(cat: usize) {
     let hwnd = PETS[cat].get().hwnd;
     if hwnd != 0 {
         unsafe {
@@ -109,13 +137,21 @@ pub(super) fn rename(cat: usize, text: &[u16]) -> i32 {
     let Some(name) = crate::text::name(text) else {
         return READ_ERROR;
     };
-    if NAMES[cat].get() == name {
+    if custom_name(cat) == name {
         return OK;
     }
-    if !commit(|path| write_record(path, SECTION, NAME_KEYS[cat], &name)) {
-        return MISSING;
+    let mut error = MISSING;
+    if !commit(|path| {
+        if !LiveRecord::unchanged(cat, path) {
+            error = LIVE_CHANGED;
+            return false;
+        }
+        write_record(path, SECTION, NAME_KEYS[cat], &name)
+    }) {
+        return error;
     }
-    publish(cat, name);
+    LIVE[cat].edit(|saved| saved.name = Ok(Some(name)));
+    refresh_name(cat);
     OK
 }
 
@@ -175,30 +211,6 @@ impl Target {
             Self::Slot(slot) => LIBRARY[slot].get().source.file,
         }
     }
-    fn slot(self) -> Option<usize> {
-        match self {
-            Self::Slot(i) => Some(i),
-            Self::Live(_) => None,
-        }
-    }
-    fn write(self, path: &Path, data: &Saved) -> bool {
-        match self {
-            Self::Live(i) => {
-                write_record(path, SECTION, NAME_KEYS[i], &data.name)
-                    && write_record(path, SECTION, IMAGE_KEYS[i], &data.source)
-            }
-            Self::Slot(i) => {
-                let key = number(i as i32 + 1);
-                if data.name.empty() {
-                    unsafe {
-                        WritePrivateProfileStringW(SAVED, key.as_ptr(), null(), path.as_ptr()) != 0
-                    }
-                } else {
-                    write_record(path, SAVED, key.as_ptr(), data)
-                }
-            }
-        }
-    }
     fn discard(self, side: u16) {
         if side != 0 {
             unsafe {
@@ -220,7 +232,7 @@ pub(super) fn restore(cat: usize) -> i32 {
     if PROFILE.get().empty() {
         return OK;
     }
-    let saved = match read_record::<Source>(&PROFILE.get(), SECTION, IMAGE_KEYS[cat]) {
+    let saved = match LIVE[cat].get().image {
         Ok(v) => v,
         Err(_) => return READ_ERROR,
     };
@@ -250,6 +262,7 @@ pub(super) fn restore(cat: usize) -> i32 {
 
 pub(super) const IMAGE_CHANGED: i32 = -5;
 pub(super) const SLOT_CHANGED: i32 = -6;
+pub(super) const LIVE_CHANGED: i32 = -7;
 // Built-in frames are immutable. For external images, keep the full sheet ID.
 #[derive(Clone, Copy)]
 pub(super) enum Snapshot {
@@ -259,7 +272,7 @@ pub(super) enum Snapshot {
 
 // Only publish a new live image after its INI selector has been committed.
 // A walk-only sheet cannot display a pending mouse sequence.
-fn install(cat: usize, image: Image, name: Name) {
+fn install(cat: usize, image: Image) {
     replace(cat, image);
     let pet = &PETS[cat];
     pet.edit(|p| {
@@ -273,41 +286,89 @@ fn install(cat: usize, image: Image, name: Name) {
         render(pet);
         refresh_timer();
     }
-    publish(cat, name);
+    refresh_name(cat);
 }
 
-// The slot record and the image can change independently.
-#[derive(Default)]
-struct Checks {
-    source_slot: Option<usize>,
-    image: Option<Snapshot>,
+// Only a selection changes both fields. A save or deletion edits one slot.
+#[derive(Clone, Copy)]
+enum Change {
+    Image(usize),
+    Select { cat: usize, slot: usize },
+    Slot(usize),
 }
 
-impl Checks {
-    fn verify_slot(&self, target: Target, path: &Path) -> Result<(), i32> {
-        // The slot is the destination for save/delete and the source for selection.
-        let Some(i) = target.slot().or(self.source_slot) else {
-            return Ok(());
-        };
-        // Release read sharing before the caller writes the staged INI.
+impl Change {
+    fn target(self) -> Target {
+        match self {
+            Self::Image(cat) | Self::Select { cat, .. } => Target::Live(cat),
+            Self::Slot(slot) => Target::Slot(slot),
+        }
+    }
+    fn verify(self, path: &Path) -> Result<(), i32> {
         let _guard = open_profile(path).map_err(|_| SAVE_ERROR)?;
-        if read_slot(path, i) != LIBRARY[i].get() {
+        if let Target::Live(cat) = self.target()
+            && !LiveRecord::unchanged(cat, path)
+        {
+            return Err(LIVE_CHANGED);
+        }
+        if let Self::Slot(i) | Self::Select { slot: i, .. } = self
+            && read_slot(path, i) != LIBRARY[i].get()
+        {
             return Err(SLOT_CHANGED);
         }
         Ok(())
     }
+    fn write(self, path: &Path, data: &Saved) -> bool {
+        match self {
+            Self::Image(i) => write_record(path, SECTION, IMAGE_KEYS[i], &data.source),
+            Self::Select { cat, .. } => {
+                write_record(path, SECTION, NAME_KEYS[cat], &data.name)
+                    && write_record(path, SECTION, IMAGE_KEYS[cat], &data.source)
+            }
+            Self::Slot(i) => {
+                let key = number(i as i32 + 1);
+                if data.name.empty() {
+                    unsafe {
+                        WritePrivateProfileStringW(SAVED, key.as_ptr(), null(), path.as_ptr()) != 0
+                    }
+                } else {
+                    write_record(path, SAVED, key.as_ptr(), data)
+                }
+            }
+        }
+    }
+
+    fn publish(self, record: Saved, decoded: Option<png::Decoded>) {
+        match self.target() {
+            Target::Slot(i) => LIBRARY[i].set(record),
+            Target::Live(i) => {
+                LIVE[i].edit(|saved| {
+                    saved.image = Ok(Some(record.source));
+                    if matches!(self, Self::Select { .. }) {
+                        saved.name = Ok(Some(record.name));
+                    }
+                });
+                let image = match decoded {
+                    Some(png) => Image::from_png(record.source, png),
+                    None => Image::builtin(record.source.origin as usize),
+                };
+                install(i, image);
+            }
+        }
+    }
 }
 
-fn store(target: Target, name: Name, origin: u16, input: W, checks: Checks) -> i32 {
+fn store(change: Change, name: Name, origin: u16, input: W, expected: Option<Snapshot>) -> i32 {
+    let target = change.target();
     let profile = PROFILE.get();
     if profile.empty() {
         return SAVE_ERROR;
     }
     // Check before touching either PNG, then check the exact INI copy we edit.
-    if let Err(status) = checks.verify_slot(target, &profile) {
+    if let Err(status) = change.verify(&profile) {
         return status;
     }
-    let expected_id = match checks.image {
+    let expected_id = match expected {
         Some(Snapshot::Png(id)) if !input.is_null() => Some(id),
         Some(Snapshot::Builtin(cat)) if input.is_null() && cat == origin => None,
         Some(_) => return IMAGE_CHANGED,
@@ -324,11 +385,11 @@ fn store(target: Target, name: Name, origin: u16, input: W, checks: Checks) -> i
     let mut save_error = SAVE_ERROR;
     let mut commit_selector = || {
         commit(|path| {
-            if let Err(status) = checks.verify_slot(target, path) {
+            if let Err(status) = change.verify(path) {
                 save_error = status;
                 return false;
             }
-            target.write(path, &record)
+            change.write(path, &record)
         })
     };
     let decoded = if input.is_null() {
@@ -352,28 +413,13 @@ fn store(target: Target, name: Name, origin: u16, input: W, checks: Checks) -> i
         }
     };
     target.discard(old);
-    match target {
-        Target::Slot(i) => LIBRARY[i].set(record),
-        Target::Live(i) => {
-            let image = match decoded {
-                Some(png) => Image::from_png(source, png),
-                None => Image::builtin(origin as usize),
-            };
-            install(i, image, name);
-        }
-    }
+    change.publish(record, decoded);
     OK
 }
 pub(super) fn set_image(cat: usize, path: W) -> i32 {
-    store(
-        Target::Live(cat),
-        NAMES[cat].get(),
-        cat as u16,
-        path,
-        Checks::default(),
-    )
+    store(Change::Image(cat), Name::default(), cat as u16, path, None)
 }
-fn copy_record(from: Target, to: Target, data: Saved, expected: Option<Snapshot>) -> i32 {
+fn copy_record(from: Target, to: Change, data: Saved, expected: Option<Snapshot>) -> i32 {
     if data.name.empty() {
         return MISSING;
     }
@@ -390,17 +436,14 @@ fn copy_record(from: Target, to: Target, data: Saved, expected: Option<Snapshot>
         } else {
             path.as_ptr()
         },
-        Checks {
-            source_slot: from.slot(),
-            image: expected,
-        },
+        expected,
     )
 }
 pub(super) fn save_slot(slot: usize, cat: usize) -> i32 {
     let image = IMAGES[cat].get();
     copy_record(
         Target::Live(cat),
-        Target::Slot(slot),
+        Change::Slot(slot),
         Saved {
             name: current(cat),
             source: image.source,
@@ -411,7 +454,7 @@ pub(super) fn save_slot(slot: usize, cat: usize) -> i32 {
 pub(super) fn select(cat: usize, slot: usize, snapshot: Option<Snapshot>) -> i32 {
     copy_record(
         Target::Slot(slot),
-        Target::Live(cat),
+        Change::Select { cat, slot },
         LIBRARY[slot].get(),
         snapshot,
     )
@@ -420,11 +463,5 @@ pub(super) fn delete(slot: usize) -> i32 {
     if LIBRARY[slot].get().name.empty() {
         return MISSING;
     }
-    store(
-        Target::Slot(slot),
-        Name::default(),
-        0,
-        null(),
-        Checks::default(),
-    )
+    store(Change::Slot(slot), Name::default(), 0, null(), None)
 }

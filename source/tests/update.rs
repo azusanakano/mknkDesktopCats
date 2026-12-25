@@ -33,6 +33,65 @@ fn signed_release_on_exit() {
 }
 
 #[cfg(all(windows, feature = "native"))]
+#[test]
+fn native_readonly_startup_retry() {
+    use std::{fs, process::Command};
+    let exe = std::env::current_exe().unwrap();
+    if std::env::var_os("CATS_READONLY_COPY").as_deref() == Some(exe.as_os_str()) {
+        let mut perms = exe.metadata().unwrap().permissions();
+        assert!(perms.readonly());
+        ENABLED.set(false);
+        init();
+        ENABLED.set(true);
+        poll_with(0, || panic!("worker started on read-only EXE"));
+        assert_eq!(PHASE.load(SeqCst), FAILED);
+        assert!(can_check());
+        perms.set_readonly(false);
+        fs::set_permissions(&exe, perms).unwrap();
+        assert!(install::target().is_some());
+        assert!(
+            TARGET.get().is_some(),
+            "lost the startup identity on a read-only file"
+        );
+        poll_with(DAY - 1, || panic!("early retry"));
+        poll_with(DAY, || true);
+        assert_eq!(PHASE.load(SeqCst), CHECKING);
+        publish(Ok(None));
+        assert_eq!(PHASE.load(SeqCst), CURRENT);
+        // A manual check can run before the next scheduled one.
+        assert!(command_with(CHECK, || true));
+        assert_eq!(PHASE.load(SeqCst), CHECKING);
+        publish(Ok(None));
+        // A fresh copy at the same path has a different Windows file ID.
+        let original = exe.with_extension("original");
+        fs::rename(&exe, &original).unwrap();
+        fs::copy(&original, &exe).unwrap();
+        assert!(command_with(CHECK, || panic!("accepted a replacement")));
+        assert_eq!(PHASE.load(SeqCst), FAILED);
+        poll_with(NEXT.get(), || panic!("retried on a different EXE"));
+        assert_eq!(PHASE.load(SeqCst), FAILED);
+        TARGET.set(None);
+        assert!(!can_check());
+        assert!(String::from_utf16_lossy(status().units()).contains("再起動"));
+        return;
+    }
+    let scratch = tempfile::tempdir_in(std::env::current_dir().unwrap().join("build")).unwrap();
+    let app = scratch.path().join("mknkDesktopCats.exe");
+    fs::copy(&exe, &app).unwrap();
+    let writable = app.metadata().unwrap().permissions();
+    let mut readonly = writable.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&app, readonly).unwrap();
+    let child = Command::new(&app)
+        .env("CATS_READONLY_COPY", &app)
+        .arg("native_readonly_startup_retry")
+        .arg("--nocapture")
+        .status();
+    fs::set_permissions(&app, writable).unwrap();
+    assert!(child.unwrap().success());
+}
+
+#[cfg(all(windows, feature = "native"))]
 fn check_running_copy(signed: bool) {
     use std::{fs, process::Command};
     // The child exercises the same Windows image lock as the desktop EXE.

@@ -2,7 +2,7 @@
 //! GDI+ supplies straight BGRA. The layer cache expects premultiplied BGRA.
 use crate::{gesture::Pixel, sprites::SIDE};
 
-pub(crate) const VISIBLE_ALPHA: u8 = 20;
+pub(crate) use crate::gesture::VISIBLE_ALPHA;
 const FRAME: usize = SIDE * SIDE;
 const BAD_IMAGE: i32 = -1;
 const BAD_ALPHA: i32 = -2;

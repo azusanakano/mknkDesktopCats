@@ -1,5 +1,5 @@
 //! Windows x64 ABI. Use the system import slots or Rust test doubles.
-use super::Rect;
+use super::{Block, Rect};
 pub type Handle = usize;
 pub type W = *const u16;
 pub type Proc = extern "win64" fn(Handle, u32, usize, isize) -> isize;
@@ -130,12 +130,16 @@ imports! {
     Sleep(u32);
     CloseHandle(Handle)->i32;
     CreateFileW(W,u32,u32,usize,u32,u32,usize)->Handle;
+    GetFileSizeEx(Handle,*mut i64)->i32;
+    ReadFile(Handle,*mut u8,u32,*mut u32,usize)->i32;
+    WriteFile(Handle,*const u8,u32,*mut u32,usize)->i32;
     HeapAlloc(Handle,u32,usize)->*mut u8;
     HeapFree(Handle,u32,*mut u8)->i32;
     BCryptHash(Handle,*const u8,u32,*const u8,u32,*mut u8,u32)->i32;
     GetEnvironmentVariableW(W,*mut u16,u32)->u32;
     CreateDirectoryW(W,usize)->i32;
     GetModuleFileNameW(Handle,*mut u16,u32)->u32;
+    CompareStringOrdinal(W,i32,W,i32,i32)->i32;
     GetPrivateProfileIntW(W,W,i32,W)->u32;
     GetPrivateProfileStringW(W,W,W,*mut u16,u32,W)->u32;
     GetPrivateProfileStructW(W,W,*mut u8,u32,W)->i32;
@@ -218,9 +222,23 @@ pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
     (status == 0).then_some(hash)
 }
 
+pub(super) const ERROR_INVALID_DATA: u32 = 13;
+pub(super) const ERROR_FILE_NOT_FOUND: u32 = 2;
+
+// The byte count is checked once against the read result. Only the
+// initialized prefix of the allocation is exposed, including empty INIs.
+pub(super) struct FileBytes {
+    storage: Block,
+    len: usize,
+}
+impl FileBytes {
+    pub fn as_slice(&self) -> &[u8] {
+        unsafe { core::slice::from_raw_parts(self.storage.ptr, self.len) }
+    }
+}
+
 // Share reads only. A successful open prevents replacement and writes
 // while the caller inspects this file, including on early return paths.
-pub(super) const ERROR_FILE_NOT_FOUND: u32 = 2;
 pub(super) struct Reader(pub Handle);
 impl Reader {
     pub fn open(path: W) -> Result<Self, u32> {
@@ -232,6 +250,30 @@ impl Reader {
                 Ok(Self(handle))
             }
         }
+    }
+
+    pub fn read_all(
+        self,
+        heap: Handle,
+        sizes: core::ops::RangeInclusive<u32>,
+    ) -> Result<FileBytes, u32> {
+        let mut len = 0;
+        if unsafe { GetFileSizeEx(self.0, &mut len) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let len = u32::try_from(len).map_err(|_| ERROR_INVALID_DATA)?;
+        if !sizes.contains(&len) {
+            return Err(ERROR_INVALID_DATA);
+        }
+        let storage = Block::new(heap, len.max(1) as usize).ok_or(ERROR_INVALID_DATA)?;
+        let mut got = 0;
+        if unsafe { ReadFile(self.0, storage.ptr, len, &mut got, 0) } == 0 || got != len {
+            return Err(ERROR_INVALID_DATA);
+        }
+        Ok(FileBytes {
+            storage,
+            len: len as usize,
+        })
     }
 }
 impl Drop for Reader {

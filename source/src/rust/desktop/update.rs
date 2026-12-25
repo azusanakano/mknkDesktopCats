@@ -205,8 +205,17 @@ static STAGED: AtomicUsize = AtomicUsize::new(0);
 pub(super) fn enabled() -> bool {
     ENABLED.get()
 }
+fn has_target() -> bool {
+    #[cfg(any(windows_app, all(windows, feature = "native")))]
+    return TARGET.get().is_some();
+    #[cfg(not(any(windows_app, all(windows, feature = "native"))))]
+    true
+}
 pub(super) fn can_check() -> bool {
-    RUNNING.get() && enabled() && matches!(PHASE.load(SeqCst), IDLE | CURRENT | FAILED)
+    RUNNING.get()
+        && enabled()
+        && has_target()
+        && matches!(PHASE.load(SeqCst), IDLE | CURRENT | FAILED)
 }
 // Read with the rest of the profile, while load_profile still has its guard.
 pub(super) fn load_preference() {
@@ -232,6 +241,11 @@ pub(super) fn status() -> Label {
     if !enabled() {
         return Label::from(wide!("自動更新はオフです"));
     }
+    if !has_target() {
+        return Label::from(wide!(
+            "更新先を確認できません。EXEの名前と場所を確認して再起動してください"
+        ));
+    }
     let phase = PHASE.load(SeqCst);
     Label::from(match phase {
         CURRENT => wide!("お使いの版は最新です"),
@@ -252,6 +266,10 @@ pub(super) fn status() -> Label {
 }
 
 pub(super) fn command(id: u32) -> bool {
+    command_with(id, start_worker)
+}
+
+fn command_with(id: u32, start: impl FnOnce() -> bool) -> bool {
     if !RUNNING.get() {
         return false;
     }
@@ -279,28 +297,43 @@ pub(super) fn command(id: u32) -> bool {
         _ => return false,
     }
     NEXT.set(0);
-    poll(unsafe { GetTickCount64() });
+    poll_with(unsafe { GetTickCount64() }, start);
     true
 }
 
 pub(super) fn poll(now: u64) {
+    poll_with(now, start_worker);
+}
+
+fn poll_with(now: u64, start: impl FnOnce() -> bool) {
     if now < NEXT.get() || !can_check() {
         return;
     }
     NEXT.set(now.saturating_add(DAY));
     PHASE.store(CHECKING, SeqCst);
     #[cfg(any(windows_app, all(windows, feature = "native")))]
-    if TARGET.get().is_some() {
+    if !TARGET.get().is_some_and(|target| target.writable()) {
+        PHASE.store(FAILED, SeqCst);
+        return;
+    }
+    if !start() {
+        PHASE.store(FAILED, SeqCst);
+    }
+}
+
+fn start_worker() -> bool {
+    #[cfg(any(windows_app, all(windows, feature = "native")))]
+    {
         imports! { CreateThread(usize,usize,extern "win64" fn(Handle)->u32,Handle,u32,usize)->Handle; }
         let thread = unsafe { CreateThread(0, 0, worker, 0, 0, 0) };
         if thread != 0 {
             unsafe {
                 CloseHandle(thread);
             }
-            return;
+            return true;
         }
     }
-    PHASE.store(FAILED, SeqCst);
+    false
 }
 
 fn take_file() -> Option<Reader> {

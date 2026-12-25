@@ -88,6 +88,60 @@ fn raster(src: &[Pixel], side: usize, left: bool, ony: bool, pose: i32) -> Vec<P
 }
 
 #[test]
+fn fine_lines_survive_desktop_scaling() {
+    let mut src = vec![[0; 4]; 400 * 64];
+    src[32 * 400..33 * 400].fill([30, 60, 90, 255]);
+    let mut mid = vec![[0; 4]; SIDE * SIDE];
+    assert_eq!(crate::cat_image::prepare(&src, 400, 64, &mut mid), 1);
+    for side in [224, 176, 288] {
+        for left in [false, true] {
+            let image = raster(&mid, side, left, false, 0);
+            assert!(
+                image.iter().any(|p| p[3] >= 20),
+                "lost subject at {side}px, left={left}"
+            );
+            assert!(image.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
+        }
+    }
+}
+
+#[test]
+fn thin_sheet_keeps_a_visible_subject_during_gestures() {
+    let width = 4 * SIDE;
+    let mut sheet = vec![[0; 4]; width * 8 * SIDE];
+    // Rows skipped by nearest-neighbour sampling at all three desktop sizes.
+    for cell in (0..32).filter(|&i| i != 15) {
+        for y in [331, 344] {
+            let start = (cell / 4 * SIDE + y) * width + cell % 4 * SIDE;
+            sheet[start..start + SIDE].fill([30, 60, 90, 255]);
+        }
+    }
+    let mut frames = vec![[0; 4]; 31 * SIDE * SIDE];
+    assert_eq!(
+        crate::cat_image::prepare(&sheet, width, 8 * SIDE, &mut frames),
+        31
+    );
+    let sit = &frames[8 * SIDE * SIDE..9 * SIDE * SIDE];
+    for side in [176, 224, 288] {
+        for left in [false, true] {
+            let still = raster(sit, side, left, false, 0);
+            assert!(still.iter().any(|p| p[3] >= VISIBLE_ALPHA));
+            for (state, tick) in [(SIT, 14), (TILT, 16), (BOW, 18), (LOOK, 20), (REVIEW, 12)] {
+                let pose = gesture_pose(state, tick);
+                assert_ne!(pose, 0);
+                for ony in [false, true] {
+                    let frame = raster(sit, side, left, ony, pose);
+                    assert!(
+                        frame == still,
+                        "lost lines at {side}px, left={left}, pose={pose}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn computer_moves_the_mouse_then_alternates_paws_on_stationary_keys() {
     use crate::sprites::Sprites;
     let bytes = std::fs::read("build/assets/sprites.rle").unwrap();

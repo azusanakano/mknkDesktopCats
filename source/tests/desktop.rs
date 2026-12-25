@@ -129,13 +129,170 @@ fn single_threaded_windows_scenarios() {
     area();
     desktop_trace();
     paths_settings_names();
+    settings_save_warning();
+    startup_registration();
     update_preference();
     initial_positions();
     tray_recovery();
     input_and_clocks();
     fullscreen_visibility();
-    cpu_typing();
+    cpu_computer();
+    assert!(
+        second_cat_input(),
+        "second cat input went to the wrong window"
+    );
+    assert!(
+        startup_during_menu(),
+        "toggled an outdated startup registration"
+    );
+    assert!(
+        restoration_during_retry(),
+        "overwrote a restored profile on retry"
+    );
     drawing::scenarios();
+}
+
+fn second_cat_input() -> bool {
+    interaction();
+    let [first, second] = &PETS;
+    second.edit(|p| {
+        p.motion.x = 700;
+        p.motion.y = 300;
+        p.motion.base_y = 300;
+    });
+    let mut at = Point { x: 11, y: 21 };
+    assert_ne!(unsafe { ClientToScreen(2, &mut at) }, 0);
+    let lp = |x: u16, y: u16| (u32::from(x) | (u32::from(y) << 16)) as isize;
+    pet_proc(2, 0x201, 0, lp(11, 21));
+    let grabbed = (first.get().dragging, second.get().dragging);
+    pet_proc(2, LEFT_UP, 0, lp(31, 41));
+    let a = first.get().motion;
+    let b = second.get().motion;
+    (at.x, at.y) == (711, 321)
+        && grabbed == (0, 1)
+        && (a.x, a.base_y, b.x, b.base_y) == (100, 100, 720, 320)
+}
+
+fn startup_during_menu() -> bool {
+    let current = Some(String::from(r#""C:\Now\mknkDesktopCats.exe""#));
+    let mut preserved = true;
+    for (shown, changed, expected) in [
+        (current.clone(), None, None),
+        (None, current.clone(), current.clone()),
+        (None, None, current.clone()),
+        (current.clone(), current, None),
+    ] {
+        sim(|s| {
+            s.startup_path = shown;
+            s.change_startup_in_menu = Some(changed.clone());
+        });
+        context_menu(1);
+        if let Some(id) = sim(|s| s.posted.take()) {
+            controller_proc(CONTROLLER.get(), COMMAND, id, 0);
+        }
+        preserved &= sim(|s| s.startup_path == expected);
+    }
+    // Unrelated choices still use the normal controller message. Cancel posts nothing.
+    sim(|s| s.menu_choice = Some(1200));
+    context_menu(1);
+    assert_eq!(sim(|s| s.posted.take()), Some(1200));
+    context_menu(0);
+    assert!(sim(|s| s.posted.is_none()));
+    sim(|s| s.startup_path = None);
+    preserved
+}
+
+fn restoration_during_retry() -> bool {
+    let before = sim(|s| s.settings.clone());
+    fail("profile-restored", 1);
+    let accepted = commit(|path| unsafe {
+        WritePrivateProfileStringW(SECTION, w!("speed"), w!("0"), path.as_ptr()) != 0
+    });
+    let retained = sim(|s| {
+        assert!(s.failure.is_none() && s.stage.is_none());
+        s.settings.remove("restored") == Some(b"keep".to_vec()) && s.settings == before
+    });
+    sim(|s| s.settings = before);
+    !accepted && retained
+}
+
+fn settings_save_warning() {
+    interaction();
+    add_tray();
+    let before = sim(|s| s.messages.len());
+    // Interrupted drags save silently. A later menu failure still needs a warning.
+    mouse(0x201, 150, 150);
+    sim(|s| s.captured = 0);
+    fail("move", 1);
+    mouse(LOST_CAPTURE, 150, 150);
+    assert_eq!(sim(|s| s.messages.len()), before);
+    assert!(sim(|s| s.tray_tip.contains("設定未保存")));
+    for _ in 0..2 {
+        fail("move", 1);
+        command(1008);
+    }
+    let warnings = sim(|s| {
+        s.messages[before..]
+            .iter()
+            .filter(|m| m.1.contains("設定を保存できません"))
+            .count()
+    });
+    assert_eq!(warnings, 1);
+    assert!(sim(|s| s.tray_tip.contains("設定未保存")));
+    command(1010);
+    assert!(!sim(|s| s.tray_tip.contains("設定未保存")));
+    // A new failure after recovery starts a fresh warning period.
+    fail("move", 1);
+    command(1009);
+    assert_eq!(sim(|s| s.messages.len()), before + 2);
+    command(1010);
+    remove_tray();
+    load_settings();
+    assert_eq!(SETTINGS.get().speed, 2);
+}
+
+fn startup_registration() {
+    let checked = |path: Option<&str>| {
+        sim(|s| {
+            s.startup_path = path.map(String::from);
+            s.startup_checked = None;
+        });
+        context_menu(0);
+        sim(|s| s.startup_checked.unwrap())
+    };
+    assert!(!checked(None));
+    assert!(checked(Some(r#""C:\Now\mknkDesktopCats.exe""#)));
+    assert!(!checked(Some(r#""C:\Old\mknkDesktopCats.exe""#)));
+    command(1011);
+    assert!(sim(|s| s.startup_path.as_deref().unwrap().contains("Old")));
+    fail("startup-changed", 1);
+    command(1011);
+    assert_eq!(
+        sim(|s| s.startup_path.clone()).as_deref(),
+        Some(r#""C:\Third\mknkDesktopCats.exe""#)
+    );
+    assert!(sim(|s| s
+        .messages
+        .last()
+        .unwrap()
+        .1
+        .contains("変更できません")));
+    fail("confirm-yes", 1);
+    command(1011);
+    let exe = r#""C:\Now\mknkDesktopCats.exe""#;
+    assert_eq!(sim(|s| s.startup_path.clone()).as_deref(), Some(exe));
+    command(1011);
+    assert!(sim(|s| s.startup_path.is_none()));
+    command(1011);
+    assert_eq!(sim(|s| s.startup_path.clone()).as_deref(), Some(exe));
+    assert!(checked(Some(r"c:\now\MKNKDesktopCats.exe")));
+    assert!(!checked(Some(&format!("{exe} --args"))));
+    assert!(!checked(Some(&"x".repeat(930))));
+    fail("confirm-yes", 1);
+    command(1011);
+    assert_eq!(sim(|s| s.startup_path.clone()), Some("x".repeat(930)));
+    sim(|s| s.failure = None);
+    assert!(!checked(None));
 }
 
 fn update_preference() {
@@ -242,7 +399,7 @@ fn cpu_second(usage: u64) {
     }
 }
 
-fn cpu_typing() {
+fn cpu_computer() {
     interaction();
     let [a, b] = &PETS;
     b.edit(|p| p.motion.x = 900);
@@ -255,28 +412,28 @@ fn cpu_typing() {
     cpu_second(80);
     assert_eq!(states(), [WALK, WALK]);
     cpu_second(80);
-    assert_eq!(states(), [TYPE, TYPE]);
+    assert_eq!(states(), [COMPUTER, COMPUTER]);
     assert_eq!(sim(|s| s.cpu_reads), reads + 4);
     assert_eq!(TIMER.get(), 50);
     let start = a.get().motion;
-    for _ in 0..6 {
+    for second in 1..=11 {
         cpu_second(70);
         let m = a.get().motion;
         assert_eq!(
             (m.behavior.state, m.frame, m.x, m.y),
-            (TYPE, 14, start.x, start.y)
+            (COMPUTER, 14, start.x, start.y)
         );
+        assert_eq!(m.behavior.elapsed, (second % 10) * 20);
     }
-    assert_eq!(a.get().motion.behavior.elapsed, 24);
     command(1101); // Explicit sit wins until its last tick.
     cpu_second(95);
-    assert_eq!(states(), [SIT, TYPE]);
+    assert_eq!(states(), [SIT, COMPUTER]);
     mouse(DOUBLE, 0, 0);
     cpu_second(95);
-    assert_eq!(states(), [JUMP, TYPE]);
+    assert_eq!(states(), [JUMP, COMPUTER]);
     assert!(a.get().motion.y < a.get().motion.base_y);
     // Seed 2 draws a second jump. A busy CPU should take over at landing,
-    // while an automatic typing gesture on the other cat keeps its beat.
+    // while the other cat continues its current mouse sequence.
     a.edit(|p| p.motion.behavior.random = 2);
     let mut normal = a.get().motion.behavior;
     for _ in 0..normal.remaining {
@@ -285,10 +442,10 @@ fn cpu_typing() {
     assert_eq!(normal.state, JUMP);
     for _ in 1..JUMP_TICKS / 2 {
         tick(TICK.into());
-        assert_eq!(states(), [JUMP, TYPE]);
+        assert_eq!(states(), [JUMP, COMPUTER]);
     }
     b.edit(|p| {
-        p.motion.begin(TYPE, motion::Control::Automatic);
+        p.motion.begin(COMPUTER, motion::Control::Automatic);
         p.motion.behavior.elapsed = 2;
         p.motion.behavior.remaining -= 2;
     });
@@ -300,7 +457,7 @@ fn cpu_typing() {
             a.get().motion.behavior.random,
             b.get().motion.behavior.elapsed
         ),
-        ([TYPE, TYPE], 2, 3)
+        ([COMPUTER, COMPUTER], 2, 3)
     );
     assert_eq!(a.get().motion.y, a.get().motion.base_y);
     command(1003);
@@ -311,7 +468,7 @@ fn cpu_typing() {
     cpu_second(60);
     cpu_second(61);
     cpu_second(60);
-    assert_eq!(states(), [TYPE, TYPE]);
+    assert_eq!(states(), [COMPUTER, COMPUTER]);
     command(1112); // A manually selected typing action can outlast the load.
     cpu_second(60);
     assert_eq!(states(), [TYPE, WALK]);
@@ -324,7 +481,7 @@ fn cpu_typing() {
     assert_eq!(states(), [WALK, WALK]);
     a.edit(|p| p.dragging = 0);
     tick(50);
-    assert_eq!(states(), [TYPE, WALK]);
+    assert_eq!(states(), [COMPUTER, WALK]);
     sim(|s| s.cpu_times = None);
     tick(1000);
     assert_eq!(states(), [WALK, WALK]);
@@ -373,6 +530,8 @@ fn paths_settings_names() {
     for (kind, n) in [
         ("temp", 1),
         ("copy", 1),
+        ("hash", 1),
+        ("hash", 2),
         ("key", 1),
         ("key", 6),
         ("key", 11),
@@ -430,10 +589,11 @@ fn paths_settings_names() {
         string(label(1, true, wide!("…")).as_ptr()),
         "2匹目（くろ🐾）…"
     );
-    for name in &NAMES {
-        name.set(Name::default())
-    }
-    load_names();
+    let saved_name = sim(|s| s.settings.remove("cat2-name").unwrap());
+    load_live_records();
+    assert_eq!(string(current(1).as_ptr()), "オニャンコポン");
+    sim(|s| s.settings.insert("cat2-name".into(), saved_name));
+    load_live_records();
     assert_eq!(string(current(1).as_ptr()), "くろ🐾");
     for kind in ["record", "move", "copy"] {
         fail(kind, 1);
@@ -447,7 +607,7 @@ fn paths_settings_names() {
         let text: Vec<_> = name.encode_utf16().collect();
         assert_eq!(rename(0, &text), OK, "temporary Windows error {error}");
         assert_eq!(sim(|s| s.titles[0].clone()), name);
-        load_names();
+        load_live_records();
         assert_eq!(string(current(0).as_ptr()), name);
     }
     // A persistent lock must leave the previous name and other settings intact.

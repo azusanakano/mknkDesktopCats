@@ -413,6 +413,86 @@ fn profile_directory_retry(dir: &std::path::Path) {
     fs::remove_dir(parent).unwrap();
 }
 
+fn thin_png_roundtrip(dir: &std::path::Path) {
+    // A 400 x 64 transparent PNG with just one opaque row, at y=32.
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let input = dir.join("thin.png");
+    let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAZAAAABACAYAAAA09iFXAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACASURBVHhe7cOxCQAACAOw/v+0/lAQHBJIAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/jaoWAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALi2bdI6AdORuTwAAAABJRU5ErkJggg==").unwrap();
+    fs::write(&input, &png).unwrap();
+    assert_eq!(set_image(0, path(&input).as_ptr()), OK);
+    assert_eq!(fs::read(dir.join("custom-cat1-b.png")).unwrap(), png);
+    assert!(matches!(
+        read_record::<Name>(&PROFILE.get(), SECTION, w!("cat1-name")),
+        Ok(None)
+    ));
+    restart();
+    assert_eq!(counts(), [1, 0]);
+    let image = IMAGES[0].get();
+    // One decoded frame is live until the reset below.
+    let src =
+        unsafe { std::slice::from_raw_parts(image.frame(0).cast::<gesture::Pixel>(), SIDE * SIDE) };
+    for side in SIZES {
+        for left in [false, true] {
+            let mut visible = 0;
+            gesture::render(src, side as usize, left, false, 0, |_, pixel| {
+                visible += usize::from(pixel[3] >= crate::cat_image::VISIBLE_ALPHA)
+            });
+            assert!(visible > 0, "lost thin PNG at {side}px, left={left}");
+        }
+    }
+    assert_eq!(set_image(0, null()), OK);
+    fs::remove_file(input).unwrap();
+}
+
+fn changed_live_cat(dir: &std::path::Path) {
+    // Restore a name behind a running copy, then request an image-only reset.
+    let profile = PROFILE.get();
+    let ini = dir.join("settings.ini");
+    let old_name = Name::from(wide!("表示中"));
+    let restored = Name::from(wide!("復元後"));
+    assert_eq!(rename(0, old_name.units()), OK);
+    assert_eq!(set_image(0, w!("build\\assets\\yuri_walk8.png")), OK);
+    assert_eq!(save_slot(7, 1), OK);
+    let a = dir.join("custom-cat1.png");
+    let b = dir.join("custom-cat1-b.png");
+    let previous = fs::read(&b).unwrap();
+    assert!(write_record(&profile, SECTION, w!("cat1-name"), &restored));
+    let before = fs::read(&ini).unwrap();
+    assert_eq!(set_image(0, null()), LIVE_CHANGED);
+    assert_eq!(rename(0, wide!("別の名前")), LIVE_CHANGED);
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(fs::read(&b).unwrap(), previous);
+    assert_eq!(name(0), "表示中");
+    assert_eq!(counts(), [8, 0]);
+
+    // Restore only the selector. Neither of the two managed copies may be touched.
+    assert!(write_record(&profile, SECTION, w!("cat1-name"), &old_name));
+    fs::copy("build/assets/onyankopon_walk8.png", &a).unwrap();
+    let fresh = Source { origin: 1, file: 1 };
+    assert!(write_record(&profile, SECTION, w!("cat1-image"), &fresh));
+    let first = fs::read(&a).unwrap();
+    let before = fs::read(&ini).unwrap();
+    assert_eq!(
+        set_image(0, w!("build\\assets\\rest\\yuri_sit.png")),
+        LIVE_CHANGED
+    );
+    assert_eq!(select(0, 7, None), LIVE_CHANGED);
+    assert_eq!(fs::read(&ini).unwrap(), before);
+    assert_eq!(fs::read(&a).unwrap(), first);
+    assert_eq!(fs::read(&b).unwrap(), previous);
+    assert_eq!(IMAGES[0].get().source.file, 2);
+    assert_eq!(rename(1, wide!("別の猫")), OK);
+    restart();
+    assert_eq!(IMAGES[0].get().source.file, 1);
+    assert_eq!(name(1), "別の猫");
+    assert_eq!(set_image(0, null()), OK);
+    restart();
+    assert_eq!(name(0), "表示中");
+    assert_eq!(counts(), [0, 0]);
+    assert_eq!(delete(7), OK);
+    fs::remove_file(b).unwrap();
+}
+
 // Exercise the whole sequence in one test, on the same thread as the app globals.
 #[test]
 fn windows_png_library_migration_and_recovery() {
@@ -467,7 +547,7 @@ fn windows_png_library_migration_and_recovery() {
         assert_eq!(fs::read(&settings).unwrap(), before);
     }
     assert_eq!(rename(0, wide!("後から変更")), OK);
-    load_names();
+    load_live_records();
     assert_eq!(name(0), "後から変更");
     assert_eq!(
         set_image(1, w!("build\\assets\\rest\\onyankopon_sit.png")),
@@ -573,8 +653,35 @@ fn windows_png_library_migration_and_recovery() {
     assert_eq!(delete(11), OK);
     save_before_color_rounding(dir);
     ini(SECTION, w!("cat1-image"), w!("broken"));
+    load_live_records();
     assert_eq!(restore(0), READ_ERROR);
     free_sprites();
-    fs::remove_file(settings).unwrap();
+    fs::remove_file(&settings).unwrap();
     assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    restart();
+    thin_png_roundtrip(dir);
+    changed_live_cat(dir);
+    restored_during_save(dir);
+    free_sprites();
+}
+
+// Restore a different, equally long INI after the copy has been made.
+fn restored_during_save(dir: &std::path::Path) {
+    let path = dir.join("settings.ini");
+    let original = fs::read(&path).unwrap();
+    ini(w!("other"), w!("keep"), w!("41"));
+    let accepted = commit(|temp| {
+        let ok = unsafe {
+            WritePrivateProfileStringW(SECTION, w!("speed"), w!("1"), temp.as_ptr()) != 0
+        };
+        assert!(ok);
+        ini(w!("other"), w!("keep"), w!("42"));
+        true
+    });
+    assert!(!accepted, "committed an outdated settings.ini");
+    assert_eq!(
+        unsafe { GetPrivateProfileIntW(w!("other"), w!("keep"), 0, PROFILE.get().as_ptr()) },
+        42
+    );
+    fs::write(&path, original).unwrap();
 }

@@ -48,6 +48,10 @@ extern "win64" fn name_proc(dialog: Handle, msg: u32, wp: usize, lp: isize) -> i
                 OK => {
                     EndDialog(dialog, 1);
                 }
+                LIVE_CHANGED => {
+                    message(dialog, LIVE_WARNING, RENAME, 0);
+                    EndDialog(dialog, 2);
+                }
                 MISSING => {
                     message(
                         dialog,
@@ -78,6 +82,9 @@ fn prompt(cat: usize, after_image: bool) {
         tell(w!("名前の入力画面を開けませんでした。"), RENAME);
     }
 }
+const LIVE_WARNING: W = w!(
+    "表示中の猫の名前か画像の設定が変わったため、操作を中止しました。アプリを再起動して確認してください。"
+);
 fn change_image(cat: usize, reset: bool) {
     let mut file = Wide::default();
     let status = if PROFILE.get().empty() {
@@ -101,6 +108,7 @@ fn change_image(cat: usize, reset: bool) {
     }
     tell(
         match status {
+            LIVE_CHANGED => LIVE_WARNING,
             -2 => w!(
                 "背景が透明になっていないか、猫が見えません。AIに「背景を透明にしたPNGで」と頼んでください。"
             ),
@@ -157,7 +165,9 @@ fn library_command(id: u32, snapshot: Option<Snapshot>) {
     };
     if result <= 0 {
         tell(
-            if result == SLOT_CHANGED {
+            if result == LIVE_CHANGED {
+                LIVE_WARNING
+            } else if result == SLOT_CHANGED {
                 w!(
                     "保存枠の情報が変わったため、操作を中止しました。アプリを再起動して、保存した猫を確認してください。"
                 )
