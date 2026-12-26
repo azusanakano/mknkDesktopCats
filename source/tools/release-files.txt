@@ -124,10 +124,6 @@ source/tools/viewer.rs
 source/tools/walk_viewer_template.html
 source/tools/windows.rs
 はじめに.txt
-猫の着せ替え/AIに渡す文.txt
 猫の着せ替え/全動作/AIに渡す文.txt
 猫の着せ替え/全動作/ゆりちゃん.png
 猫の着せ替え/全動作/オニャンコポン.png
-猫の着せ替え/歩く猫/AIに渡す文.txt
-猫の着せ替え/歩く猫/ゆりちゃん.png
-猫の着せ替え/歩く猫/オニャンコポン.png

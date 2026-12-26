@@ -5,8 +5,10 @@ use crate::{gesture::Pixel, sprites::SIDE};
 pub(crate) use crate::gesture::VISIBLE_ALPHA;
 const FRAME: usize = SIDE * SIDE;
 const BAD_IMAGE: i32 = -1;
-const BAD_ALPHA: i32 = -2;
-const BAD_GRID: i32 = -4;
+pub(crate) const BAD_ALPHA: i32 = -2;
+pub(crate) const BAD_FULL_GRID: i32 = -4;
+pub(crate) const BAD_SHEET_WIDTH: i32 = -8;
+pub(crate) const BAD_WALK_GRID: i32 = -9;
 
 // Only these two exact aspect ratios are reserved for animation sheets.
 pub fn cat_frame_count(w: u32, h: u32) -> i32 {
@@ -15,7 +17,7 @@ pub fn cat_frame_count(w: u32, h: u32) -> i32 {
     }
     if w == 2 * h || h == 2 * w {
         if w % 4 != 0 || w < 256 {
-            return BAD_GRID;
+            return BAD_SHEET_WIDTH;
         }
         if w > h { 8 } else { 31 }
     } else {
@@ -45,7 +47,14 @@ fn draw(src: &[Pixel], stride: usize, crop: Area, dest: &mut [Pixel], target: Ar
 
 pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) -> i32 {
     let count = cat_frame_count(w as u32, h as u32);
-    if count < 0 || pixels.len() != w * h || dest.len() != count as usize * FRAME {
+    // A pose can be absent on the sheet or disappear when scaled down.
+    let missing_pose = match count {
+        1 => BAD_ALPHA,
+        8 => BAD_WALK_GRID,
+        31 => BAD_FULL_GRID,
+        error => return error,
+    };
+    if pixels.len() != w * h || dest.len() != count as usize * FRAME {
         return BAD_IMAGE;
     }
     let grid = count != 1;
@@ -72,7 +81,7 @@ pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) 
         }
         if slot == 15 {
             if visible > 0 {
-                return BAD_GRID;
+                return BAD_FULL_GRID;
             }
             continue;
         }
@@ -82,10 +91,10 @@ pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) 
             return BAD_ALPHA;
         }
         if visible < cw * ch / 256 {
-            return if grid { BAD_GRID } else { BAD_ALPHA };
+            return missing_pose;
         }
         let Some(frame) = frames.next() else {
-            return BAD_GRID;
+            return BAD_IMAGE;
         };
         if grid {
             // Registration is shared across all poses, including airborne ones.
@@ -134,7 +143,7 @@ pub(crate) fn prepare(pixels: &[Pixel], w: usize, h: usize, dest: &mut [Pixel]) 
         }
         // A fine transparent pattern can lose every visible sample on resize.
         if !frame.iter().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
-            return if grid { BAD_GRID } else { BAD_ALPHA };
+            return missing_pose;
         }
     }
     count
@@ -189,6 +198,61 @@ mod tests {
     }
 
     #[test]
+    fn sheet_width_errors_are_distinct_from_missing_poses() {
+        for (w, h) in [(252, 126), (258, 129), (252, 504), (257, 514)] {
+            assert_eq!(cat_frame_count(w, h), BAD_SHEET_WIDTH);
+            assert_eq!(
+                prepare(&[], w as usize, h as usize, &mut []),
+                BAD_SHEET_WIDTH
+            );
+        }
+        for (w, h, frames) in [
+            (256, 128, 8),
+            (4096, 2048, 8),
+            (256, 512, 31),
+            (2048, 4096, 31),
+            (257, 513, 1),
+        ] {
+            assert_eq!(cat_frame_count(w, h), frames);
+        }
+    }
+
+    #[test]
+    fn pose_lost_on_resize_reports_the_same_sheet_as_an_empty_cell() {
+        let cell = SIDE + 3;
+        let width = 4 * cell;
+        let mut sampled = vec![false; cell];
+        for y in 0..SIDE {
+            sampled[(2 * y + 1) * cell / (2 * SIDE)] = true;
+        }
+        for (rows, count) in [(2, 8), (8, 31)] {
+            let height = rows * cell;
+            let mut src = vec![CLEAR; width * height];
+            let mut dest = vec![CLEAR; count * FRAME];
+            let fill_pose = |sheet: &mut [Pixel], slot: usize| {
+                let at = (slot / 4 * cell + 20) * width + slot % 4 * cell + 20;
+                for y in 0..40 {
+                    sheet[at + y * width..at + y * width + 40].fill(INK);
+                }
+            };
+            for slot in (1..4 * rows).filter(|&i| i != 15) {
+                fill_pose(&mut src, slot);
+            }
+            let empty = prepare(&src, width, height, &mut dest);
+            assert!(empty < 0);
+            // Three inked rows pass the minimum area test in the first cell.
+            for (y, &seen) in sampled.iter().enumerate() {
+                if !seen {
+                    src[y * width..y * width + cell].fill(INK);
+                }
+            }
+            assert_eq!(prepare(&src, width, height, &mut dest), empty);
+            fill_pose(&mut src, 0);
+            assert_eq!(prepare(&src, width, height, &mut dest), count as i32);
+        }
+    }
+
+    #[test]
     fn imports_complete_cycles_and_never_shows_the_spacer() {
         for (rows, count) in [(2, 8), (8, 31)] {
             let mut src = vec![CLEAR; 256 * rows * 64];
@@ -210,11 +274,16 @@ mod tests {
             }
             if rows == 8 {
                 src[200 * 256 + 200] = INK;
-                assert_eq!(prepare(&src, 256, rows * 64, &mut dest), -4);
+                assert_eq!(prepare(&src, 256, rows * 64, &mut dest), BAD_FULL_GRID);
                 src[200 * 256 + 200] = CLEAR;
             }
             src[..256 * 64].fill(CLEAR);
-            assert_eq!(prepare(&src, 256, rows * 64, &mut dest), -4);
+            let missing = if rows == 2 {
+                BAD_WALK_GRID
+            } else {
+                BAD_FULL_GRID
+            };
+            assert_eq!(prepare(&src, 256, rows * 64, &mut dest), missing);
         }
     }
 }

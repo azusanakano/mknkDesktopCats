@@ -364,12 +364,60 @@ fn rename_dialog() {
     assert_eq!(string(current(0).as_ptr()), "雪&あめ🐾");
 }
 
+fn image_guidance() {
+    use crate::cat_image::{cat_frame_count, prepare};
+    let before = sim(|s| s.settings.clone());
+    let image = IMAGES[0].get().pixels;
+    let warning = |status| {
+        assert!(status < 0);
+        let n = sim(|s| {
+            s.image_count = status;
+            s.messages.len()
+        });
+        command(1300);
+        assert_eq!(IMAGES[0].get().pixels, image);
+        sim(|s| {
+            assert_eq!(s.settings, before);
+            assert_eq!(s.messages.len(), n + 1);
+            s.messages[n].1.clone()
+        })
+    };
+    for (height, count) in [(128, 8), (512, 31)] {
+        let src = vec![[0; 4]; 256 * height];
+        let mut dest = vec![[0; 4]; SIDE * SIDE * count];
+        let message = warning(prepare(&src, 256, height, &mut dest));
+        assert_eq!(message.contains("4段目"), count == 31, "{message}");
+        assert_eq!(message.contains("8コマ"), count == 8, "{message}");
+    }
+    for (width, height) in [(252, 126), (257, 514)] {
+        let message = warning(cat_frame_count(width, height));
+        assert!(
+            message.contains("横幅") && !message.contains("4段目"),
+            "{message}"
+        );
+    }
+    command(1304);
+    sim(|s| {
+        let help = &s.messages.last().unwrap().1;
+        for name in [
+            "ゆりちゃん.png",
+            "オニャンコポン.png",
+            "AIに渡す文.txt",
+            "31コマ",
+        ] {
+            assert!(help.contains(name), "{name}");
+        }
+        assert!(!help.contains("8コマ") && !help.contains("1枚絵"));
+    });
+}
+
 fn gallery_and_png() {
     let [a, b] = &PETS;
     SETTINGS.edit(|s| s.paused = 1);
     command(1470);
     assert!(sim(|s| s.messages.last().unwrap().1.contains("まだ保存")));
     assert!(!cat_command(1399) && !cat_command(1460) && !cat_command(1472));
+    image_guidance();
     let initial = IMAGES[0].get().pixels;
     for n in [0, -1, -2] {
         sim(|s| s.image_count = n);

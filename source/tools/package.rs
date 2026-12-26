@@ -11,6 +11,7 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const FILES: &str = include_str!("release-files.txt");
 const MANIFEST: &str = "SHA256SUMS.txt";
+const PROMPT: &str = "猫の着せ替え/全動作/AIに渡す文.txt";
 const EXE: &str = "mknkDesktopCats.exe";
 // This separate application ships unchanged, including its own checksum.
 const COMPANION: &str = "mknkKotaroChako_1.0.0/mknkKotaroChako.exe";
@@ -37,10 +38,6 @@ fn copies() -> BTreeMap<String, String> {
             format!("{name}_walk8.png"),
         );
         pairs.insert(
-            format!("猫の着せ替え/歩く猫/{label}.png"),
-            format!("{name}_walk8.png"),
-        );
-        pairs.insert(
             format!("猫の着せ替え/全動作/{label}.png"),
             format!("{name}_all.png"),
         );
@@ -63,7 +60,7 @@ fn copies() -> BTreeMap<String, String> {
 }
 
 // The preview also uses the run atlases and the embedded sprite bundle.
-// Always hash the same set, including assets with multiple destinations.
+// Always hash the same set for validation, preview and packaging.
 type Assets = BTreeMap<String, String>;
 fn asset_hash(name: &str, data: &[u8]) -> Result<String> {
     if name.ends_with(".json") {
@@ -286,6 +283,14 @@ fn check_entry(
     companion_sha: &str,
 ) -> Result<()> {
     match name {
+        PROMPT => {
+            let text =
+                std::str::from_utf8(data).with_context(|| format!("invalid UTF-8 in {name}"))?;
+            ensure!(
+                !text.trim_start_matches('\u{feff}').trim().is_empty() && !text.contains('\0'),
+                "missing or invalid text in {name}"
+            );
+        }
         REPORT => ensure!(
             asset_hash(name, data)? == asset_hash(name, reference)?,
             "{REPORT} differs from check"
@@ -458,7 +463,13 @@ fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
         entries.get(COMPANION).map(String::as_str) == Some(companion_sha),
         "unexpected {COMPANION}"
     );
-    for required in [REPORT, "VERSION.txt", "source/VERSION", COMPANION_LIST] {
+    for required in [
+        REPORT,
+        "VERSION.txt",
+        "source/VERSION",
+        COMPANION_LIST,
+        PROMPT,
+    ] {
         ensure!(entries.contains_key(required), "missing {required}");
     }
     let sources = fingerprint(&entries);

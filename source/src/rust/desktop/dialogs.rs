@@ -1,4 +1,5 @@
 use super::*;
+use crate::cat_image::{BAD_ALPHA, BAD_FULL_GRID, BAD_SHEET_WIDTH, BAD_WALK_GRID};
 use crate::text::NAME_LIMIT;
 
 pub(crate) fn about(id: u32) -> bool {
@@ -145,25 +146,33 @@ fn change_image(cat: usize, reset: bool) {
         }
         return;
     }
-    tell(
-        match status {
-            LIVE_CHANGED => LIVE_WARNING,
-            -2 => w!(
-                "背景が透明になっていないか、猫が見えません。AIに「背景を透明にしたPNGで」と頼んでください。"
-            ),
-            -4 => w!(
-                "コマの配置を確認してください。横長（2対1）は4列×2段、縦長（1対2）は4列×8段で16番目だけ空欄です。1枚絵は正方形がおすすめです。"
-            ),
-            SAVE_ERROR => w!(
-                "画像の設定を保存できませんでした。保存先の空き容量と書き込み権限を確認してください。"
-            ),
-            _ => w!(
-                "画像を読み込めませんでした。縦横64〜4096ピクセル、32MB以内の透過PNGを選んでください。"
-            ),
-        },
-        CHOOSE,
-    );
+    tell(image_warning(status), CHOOSE);
 }
+
+fn image_warning(status: i32) -> W {
+    match status {
+        LIVE_CHANGED => LIVE_WARNING,
+        BAD_ALPHA => w!(
+            "背景が透明になっていないか、猫が見えません。AIに「背景を透明にしたPNGで」と頼んでください。"
+        ),
+        BAD_SHEET_WIDTH => w!(
+            "横幅が小さすぎるか、4等分できません。縦横の比率を保ったまま、横幅を1024ピクセルにしてみてください。"
+        ),
+        BAD_WALK_GRID => w!(
+            "この横長の画像は歩行8コマ用です。横4列、縦2段のすべてのマスに猫が見えるか確認してください。"
+        ),
+        BAD_FULL_GRID => w!(
+            "猫の並びを確認してください。全動作の見本は横4列、縦8段です。上から4段目のいちばん右だけを空け、ほかのマスには猫を1匹ずつ入れてください。"
+        ),
+        SAVE_ERROR => w!(
+            "画像の設定を保存できませんでした。保存先の空き容量と書き込み権限を確認してください。"
+        ),
+        _ => w!(
+            "画像を読み込めませんでした。縦横64〜4096ピクセル、32MB以内の透過PNGを選んでください。"
+        ),
+    }
+}
+
 fn confirm(slot: usize, replacement: Option<Name>) -> bool {
     let mut text = slot_label(slot, false);
     if let Some(name) = replacement {
@@ -233,9 +242,16 @@ pub(crate) fn cat_command(id: u32) -> bool {
     match id {
         1300..=1303 => change_image((id & 1) as usize, id >= 1302),
         1304 => tell(
-            w!(
-                "猫の写真を画像生成AIに渡し、次のように頼んでください。\n\n「写真の猫を右向きの全身イラストにしてください。背景は透明、正方形のPNGで、猫は1匹だけ。耳としっぽも入れてください。」\n\n保存したPNGを「猫の画像を変更」から選びます。1枚絵は同じ姿で移動します。足も動かすには、同梱の「猫の着せ替え」フォルダーの見本と依頼文を使えます。"
-            ),
+            w!(concat!(
+                "1. 配布ZIPを展開し、「猫の着せ替え」→「全動作」を開きます。\n",
+                "　 1匹目の見本は「ゆりちゃん.png」、2匹目は「オニャンコポン.png」です。\n\n",
+                "2. 画像を作れるAIに、猫の写真と見本の2枚を添付します。\n",
+                "　 「AIに渡す文.txt」の中身を全部コピーして、貼り付けて送ります。\n\n",
+                "3. AIが作った縦長の画像（31コマのPNG）を保存します。\n\n",
+                "4. 猫を右クリックし、「猫の画像を変更」で1匹目か2匹目を選び、\n",
+                "　 保存した画像を開きます。名前を入力して「保存」を押します。\n",
+                "　 今の名前を使うときは「名前はそのまま」を押します。"
+            )),
             w!("画像の作り方"),
         ),
         1310 | 1311 => prompt((id & 1) as usize, false),

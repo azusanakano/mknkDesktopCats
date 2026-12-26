@@ -40,10 +40,6 @@ fn fixture() -> Result<tempfile::TempDir> {
     }
     for (cat, label) in [("yuri", "ゆりちゃん"), ("onyankopon", "オニャンコポン")] {
         write(
-            root.join(format!("猫の着せ替え/歩く猫/{label}.png")),
-            read(root.join(format!("preview/{cat}_walk8.png")))?,
-        )?;
-        write(
             built.join(format!("{cat}_all.png")),
             read(root.join(format!("猫の着せ替え/全動作/{label}.png")))?,
         )?;
@@ -117,12 +113,48 @@ fn repeatable_verified_release_excludes_private_files() -> Result<()> {
         "source/src/rust/desktop/gallery.rs",
         "source/tests/native.rs",
         "source/tools/main.rs",
-        "猫の着せ替え/AIに渡す文.txt",
     ] {
         assert!(manifest.contains(&format!("  {file}\n")));
     }
+    let folder = format!("{prefix}/猫の着せ替え/");
+    let templates: BTreeSet<_> = archive
+        .file_names()
+        .filter_map(|name| name.strip_prefix(&folder))
+        .collect();
+    assert_eq!(
+        templates,
+        BTreeSet::from([
+            "全動作/AIに渡す文.txt",
+            "全動作/ゆりちゃん.png",
+            "全動作/オニャンコポン.png",
+        ])
+    );
     assert_eq!(manifest.matches("/walk_frames/").count(), 16);
     assert_eq!(manifest.matches("/rest_frames/").count(), 12);
+    Ok(())
+}
+
+#[test]
+fn unusable_prompt_keeps_the_previous_release() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let name = "猫の着せ替え/全動作/AIに渡す文.txt";
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for invalid in [
+        b"".as_slice(),
+        "\u{feff}　\r\n".as_bytes(),
+        b"\xff",
+        b"text\0",
+    ] {
+        write(root.join(name), invalid)?;
+        let err = build_fixture(root).expect_err("packaged unusable prompt");
+        assert!(err.to_string().contains(name), "{err}");
+        assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+        assert_eq!(read(root.join(MANIFEST))?, b"previous");
+    }
+    write(root.join(name), "\u{feff}見本に合わせてください。\r\n")?;
+    build_fixture(root)?;
     Ok(())
 }
 
@@ -326,7 +358,7 @@ fn stale_frames_templates_and_reports_are_rejected() -> Result<()> {
         "preview/rest_frames/onyankopon_sleep.png",
         "preview/onyankopon_walk8.png",
         "猫の着せ替え/全動作/ゆりちゃん.png",
-        "猫の着せ替え/歩く猫/オニャンコポン.png",
+        "猫の着せ替え/全動作/オニャンコポン.png",
         "preview/asset-report.json",
         "preview/reference-import.json",
         "preview/rest-import.json",
