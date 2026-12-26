@@ -10,6 +10,8 @@ pub(super) struct Sim {
     pub(super) cpu_times: Option<[u64; 3]>,
     pub(super) cpu_reads: usize,
     pub(super) work: Rect,
+    pub(super) missing_metric: Option<i32>,
+    pub(super) monitor_screen: Option<Rect>,
     pub(super) foreground: Handle,
     pub(super) foreground_rect: Rect,
     pub(super) cursor: Point,
@@ -498,6 +500,9 @@ pub(in crate::desktop) unsafe fn SetWindowPos(
     1
 }
 pub(in crate::desktop) unsafe fn GetSystemMetrics(metric: i32) -> i32 {
+    if sim(|s| s.missing_metric) == Some(metric) {
+        return 0;
+    }
     let screen = sim(|s| s.work);
     match metric {
         76 => screen.left,
@@ -577,7 +582,7 @@ pub(in crate::desktop) unsafe fn GetMonitorInfoW(_: Handle, p: *mut Monitor) -> 
     }
     unsafe {
         (*p).work = sim(|s| s.work);
-        (*p).screen = (*p).work
+        (*p).screen = sim(|s| s.monitor_screen.unwrap_or(s.work))
     }
     1
 }

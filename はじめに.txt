@@ -1,4 +1,4 @@
-ゆりちゃん ＆ オニャンコポン v2.3.9 / ネコシステム社
+ゆりちゃん ＆ オニャンコポン v2.3.10 / ネコシステム社
 
 ■ はじめに　写真の猫をデスクトップで動かす
 
@@ -11,10 +11,10 @@
 
    【Windows版をダウンロード】
    次のURLをコピーして、ブラウザーの上のアドレス欄に貼り付け、Enterキーを押します。
-   https://github.com/azusanakano/mknkDesktopCats/releases/download/v2.3.9/mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip
+   https://github.com/azusanakano/mknkDesktopCats/releases/download/v2.3.10/mknkDesktopCats_v2.3.10_Windows_x64_RustTools.zip
 
    Windowsキーを押しながら E を押し、左側の「ダウンロード」を開きます。
-   「mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip」を右クリックして、
+   「mknkDesktopCats_v2.3.10_Windows_x64_RustTools.zip」を右クリックして、
    「すべて展開」→「展開」を押します。
 
    【アプリを開く】
@@ -141,7 +141,7 @@ CPU使用率が80%以上で約2秒続くと、猫が「パソコンを操作す�
 
 版番号はZIP名・展開フォルダー名・VERSION.txtで確認できます。
 起動中は猫または通知領域アイコンを右クリック→「バージョン情報…」。
-EXEの右クリック→プロパティ→詳細には、製品2.3.9／ファイル2.3.9.0を格納します。
+EXEの右クリック→プロパティ→詳細には、製品2.3.10／ファイル2.3.10.0を格納します。
 クリックで前足を振ってあいさつ、ダブルクリックでジャンプ。左ドラッグで移動できます。
 全画面表示でドラッグが中断された場合も、猫が隠れる直前の位置を保存します。
 画面の切り替え中で移動先を確認できないときは、確認できてから猫を画面内に収めて保存します。

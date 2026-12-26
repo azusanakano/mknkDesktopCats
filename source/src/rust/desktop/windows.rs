@@ -4,15 +4,22 @@ use super::*;
 pub(super) fn ground(side: i32) -> i32 {
     (349 * side + 424) / 425
 }
-fn desktop() -> Rect {
+
+// Only validate rectangles returned by Windows. A pet's movement bounds
+// may legitimately collapse to a single point on a small screen.
+fn nonempty(rect: Rect) -> Option<Rect> {
+    (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+}
+
+fn desktop() -> Option<Rect> {
     unsafe {
         let (left, top) = (GetSystemMetrics(76), GetSystemMetrics(77));
-        Rect {
+        nonempty(Rect {
             left,
             top,
-            right: left + GetSystemMetrics(78),
-            bottom: top + GetSystemMetrics(79),
-        }
+            right: left.checked_add(GetSystemMetrics(78))?,
+            bottom: top.checked_add(GetSystemMetrics(79))?,
+        })
     }
 }
 fn monitor(handle: Handle) -> Option<Monitor> {
@@ -60,8 +67,7 @@ fn work_area(at: Point, side: i32) -> Option<Rect> {
         right: at.x.saturating_add(side),
         bottom: at.y.saturating_add(ground(side)),
     };
-    let area = monitor(unsafe { MonitorFromRect(&rect, 2) })?.work;
-    (area.left < area.right && area.top < area.bottom).then_some(area)
+    nonempty(monitor(unsafe { MonitorFromRect(&rect, 2) })?.work)
 }
 
 fn bounds(at: Point, side: i32) -> Option<Rect> {
@@ -184,7 +190,7 @@ pub(super) fn reset() -> bool {
 }
 pub(super) fn place() {
     let Some(homes) = homes() else { return };
-    let screen = desktop();
+    let Some(screen) = desktop() else { return };
     for (i, pet) in PETS.iter().enumerate() {
         let saved = SETTINGS.get().positions[i];
         let point = if saved.x > screen.left - 500
@@ -223,7 +229,8 @@ fn fullscreen() -> Option<bool> {
         if GetWindowRect(hwnd, &mut r) == 0 {
             return None;
         }
-        let s = monitor(MonitorFromWindow(hwnd, 2))?.screen;
+        let r = nonempty(r)?;
+        let s = nonempty(monitor(MonitorFromWindow(hwnd, 2))?.screen)?;
         Some(
             r.left <= s.left + 2
                 && r.top <= s.top + 2

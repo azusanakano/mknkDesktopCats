@@ -149,7 +149,8 @@ fn single_threaded_windows_scenarios() {
         restoration_during_retry(),
         "overwrote a restored profile on retry"
     );
-    missing_work_area();
+    incomplete_startup_geometry();
+    incomplete_fullscreen_rectangles();
     unconfirmed_drag_position();
     display_change_recovery();
     drawing::scenarios();
@@ -223,23 +224,27 @@ fn display_change_recovery() {
     }
 }
 
-// A valid virtual desktop is not a substitute for either monitor's work area.
-fn missing_work_area() {
+// Startup needs both the virtual desktop and each monitor's work area.
+fn incomplete_startup_geometry() {
     interaction();
     SETTINGS.edit(|s| s.positions = [Point { x: -650, y: 75 }, Point { x: 715, y: 92 }]);
     let before = sim(|s| s.settings.clone());
-    for nth in 1..=3 {
+    let expect_no_save = || {
         READY.set(0);
-        fail("monitor", nth);
         place();
         save_settings();
-        assert_eq!(
-            READY.get(),
-            0,
-            "placed cats after monitor query {nth} failed"
-        );
+        assert_eq!(READY.get(), 0, "placed cats with incomplete screen data");
         assert!(sim(|s| s.settings == before), "stored incomplete positions");
+    };
+    for nth in 1..=3 {
+        fail("monitor", nth);
+        expect_no_save();
     }
+    for metric in [78, 79] {
+        sim(|s| s.missing_metric = Some(metric));
+        expect_no_save();
+    }
+    sim(|s| s.missing_metric = None);
     place();
     assert_eq!(READY.get(), 1);
     let positions = || {
@@ -251,6 +256,45 @@ fn missing_work_area() {
     fail("monitor", 1);
     assert!(!reset(), "recalled cats without a work area");
     assert_eq!(positions(), original);
+}
+
+fn incomplete_fullscreen_rectangles() {
+    interaction();
+    let pet = &PETS[0];
+    pet.edit(|p| p.hwnd = 1);
+    SETTINGS.edit(|s| s.auto_hide = 1);
+    sim(|s| {
+        s.foreground = APP_WINDOW;
+        s.foreground_rect = s.work;
+    });
+    visibility();
+    assert_eq!(HIDDEN.get(), 1);
+    sim(|s| s.foreground_rect = Rect::default());
+    visibility();
+    assert_eq!(HIDDEN.get(), 1, "empty window exposed hidden cats");
+    sim(|s| {
+        s.foreground_rect = Rect {
+            left: -100,
+            top: -100,
+            right: 100,
+            bottom: 100,
+        };
+    });
+    visibility();
+    assert_eq!(HIDDEN.get(), 0);
+    mouse(0x201, 150, 150);
+    assert_eq!(pet.get().dragging, 1);
+    sim(|s| s.monitor_screen = Some(Rect::default()));
+    visibility();
+    assert_eq!((HIDDEN.get(), pet.get().dragging), (0, 1));
+    sim(|s| {
+        s.monitor_screen = None;
+        s.foreground_rect = s.work;
+    });
+    visibility();
+    assert_eq!((HIDDEN.get(), pet.get().dragging), (1, 0));
+    sim(|s| s.foreground = 0);
+    destroy_surface(pet);
 }
 
 // The timer, the last mouse message and action commands can all notice

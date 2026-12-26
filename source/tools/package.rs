@@ -11,6 +11,8 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const FILES: &str = include_str!("release-files.txt");
 const MANIFEST: &str = "SHA256SUMS.txt";
+const README: &str = "README.md";
+const GUIDE: &str = "はじめに.txt";
 const PROMPT: &str = "猫の着せ替え/全動作/AIに渡す文.txt";
 const EXE: &str = "mknkDesktopCats.exe";
 // This separate application ships unchanged, including its own checksum.
@@ -273,6 +275,31 @@ fn validate(root: &Path, v: &str, reference: &[u8]) -> Result<Value> {
     Ok(report)
 }
 
+fn release_name(v: &str) -> String {
+    format!("mknkDesktopCats_v{v}_Windows_x64_RustTools")
+}
+
+fn check_download(name: &str, data: &[u8], v: &str) -> Result<()> {
+    let text = std::str::from_utf8(data).with_context(|| format!("invalid UTF-8 in {name}"))?;
+    let base = "https://github.com/azusanakano/mknkDesktopCats/releases/download/";
+    let url = format!("{base}v{v}/{}.zip", release_name(v));
+    let link = if name == README {
+        text.split("](")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(')').map(|(target, _)| target))
+            .find(|target| target.starts_with(base))
+    } else {
+        text.lines()
+            .map(str::trim)
+            .find(|line| line.starts_with(base))
+    };
+    ensure!(
+        link == Some(url.as_str()),
+        "missing or stale download in {name}: expected {url}"
+    );
+    Ok(())
+}
+
 // Check the exact buffers handed to ZipWriter. A second read of the release
 // files could validate different bytes from the ones that enter the ZIP.
 fn check_entry(
@@ -283,6 +310,7 @@ fn check_entry(
     companion_sha: &str,
 ) -> Result<()> {
     match name {
+        README | GUIDE => check_download(name, data, v)?,
         PROMPT => {
             let text =
                 std::str::from_utf8(data).with_context(|| format!("invalid UTF-8 in {name}"))?;
@@ -419,7 +447,7 @@ pub fn build(root: &Path, v: &str) -> Result<PathBuf> {
 
 fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
     let root = root.canonicalize()?;
-    let prefix = format!("mknkDesktopCats_v{v}_Windows_x64_RustTools");
+    let prefix = release_name(v);
     let output = root.join(format!("{prefix}.zip"));
     let reference = read(root.join(REFERENCE)).context("run check before package")?;
     let report = validate(&root, v, &reference)?;
@@ -465,6 +493,8 @@ fn assemble(root: &Path, v: &str, companion_sha: &str) -> Result<PathBuf> {
     );
     for required in [
         REPORT,
+        README,
+        GUIDE,
         "VERSION.txt",
         "source/VERSION",
         COMPANION_LIST,

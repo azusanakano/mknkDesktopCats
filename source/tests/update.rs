@@ -32,6 +32,65 @@ fn signed_release_on_exit() {
     check_running_copy(true);
 }
 
+// Compare the publisher's verification with the bytes accepted by the desktop.
+// Use a signed local release without ever editing the publisher's update.txt.
+#[cfg(all(windows, feature = "native"))]
+#[test]
+#[ignore = "requires a signed local release and PowerShell 7.1+"]
+fn signed_release_encoding() {
+    use std::{fs, process::Command};
+    let scratch = tempfile::tempdir_in("build").unwrap();
+    let root = scratch.path();
+    for file in [
+        "mknkDesktopCats.exe",
+        "source/VERSION",
+        "source/tests/validation-report.json",
+        "source/src/rust/desktop/update-key.bin",
+        "source/tools/sign-update.ps1",
+    ] {
+        let copy = root.join(file);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(std::path::Path::new("..").join(file), copy).unwrap();
+    }
+    let record = fs::read_to_string("../update.txt").unwrap();
+    let body = record.trim_end_matches(['\r', '\n']);
+    let bom = format!("\u{feff}{body}\n");
+    for (bytes, valid) in [
+        (body.as_bytes().to_vec(), true),
+        (format!("{body}\n").into_bytes(), true),
+        (format!("{body}\r\n").into_bytes(), true),
+        (bom.as_bytes().to_vec(), false),
+        (
+            bom.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            false,
+        ),
+        (
+            bom.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            false,
+        ),
+        (format!("{body}\n\n").into_bytes(), false),
+    ] {
+        let accepted = offer(&bytes, "0.0.0", |data, sig| verify(KEY, data, sig)).is_ok();
+        assert_eq!(accepted, valid);
+        let feed = root.join("update.txt");
+        fs::write(&feed, &bytes).unwrap();
+        let result = Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(root.join("source/tools/sign-update.ps1"))
+            .arg("-VerifyOnly")
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            accepted,
+            "publisher disagreed on {} bytes: {}",
+            bytes.len(),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read(feed).unwrap(), bytes);
+    }
+}
+
 #[cfg(all(windows, feature = "native"))]
 #[test]
 fn native_readonly_startup_retry() {

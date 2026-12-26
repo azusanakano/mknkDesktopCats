@@ -33,7 +33,8 @@ $message = [Text.Encoding]::ASCII.GetBytes($body)
 $hash = [Security.Cryptography.HashAlgorithmName]::SHA256
 $blob = [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob
 if ($VerifyOnly) {
-    $line = [IO.File]::ReadAllText($feed) -creplace '\r?\n\z',''
+    # Read the same bytes as the updater. ReadAllText strips BOMs and decodes UTF-16.
+    $line = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($feed)) -creplace '\r?\n\z',''
     if (!$line.StartsWith("$body ",[StringComparison]::Ordinal)) { throw 'Stale update.txt' }
     $signature = [Convert]::FromHexString($line.Substring($body.Length + 1))
 } else {

@@ -2,6 +2,7 @@ use super::*;
 
 const VERSION: &str = "1.2.3";
 const ARCHIVE: &str = "mknkDesktopCats_v1.2.3_Windows_x64_RustTools.zip";
+const DOWNLOAD: &str = "https://github.com/azusanakano/mknkDesktopCats/releases/download/v1.2.3/mknkDesktopCats_v1.2.3_Windows_x64_RustTools.zip";
 
 // Keep these tests independent of the actual companion release outside source/.
 fn build_fixture(root: &Path) -> Result<PathBuf> {
@@ -14,6 +15,11 @@ fn fixture() -> Result<tempfile::TempDir> {
     for file in FILES.lines() {
         write(root.join(file), file)?;
     }
+    write(
+        root.join("README.md"),
+        format!("**[Windows版]({DOWNLOAD})**\n"),
+    )?;
+    write(root.join("はじめに.txt"), format!("  {DOWNLOAD}\r\n"))?;
     write(
         root.join(COMPANION_LIST),
         format!("{}  mknkKotaroChako.exe\r\n", sha(COMPANION)),
@@ -131,6 +137,34 @@ fn repeatable_verified_release_excludes_private_files() -> Result<()> {
     );
     assert_eq!(manifest.matches("/walk_frames/").count(), 16);
     assert_eq!(manifest.matches("/rest_frames/").count(), 12);
+    Ok(())
+}
+
+#[test]
+fn stale_download_links_keep_the_previous_release() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    write(root.join(ARCHIVE), "previous")?;
+    write(root.join(MANIFEST), "previous")?;
+    for name in ["README.md", "はじめに.txt"] {
+        let path = root.join(name);
+        let valid = fs::read_to_string(&path)?;
+        for invalid in [
+            valid.replace("/v1.2.3/", "/v1.2.2/"),
+            valid.replace("1.2.3", "1.2.2") + &valid,
+            valid.replace("_v1.2.3_", "_v1.2.2_"),
+            valid.replace(".zip", ".zip.bak"),
+            valid.replace(DOWNLOAD, ""),
+        ] {
+            write(&path, invalid)?;
+            let err = build_fixture(root).expect_err("packaged stale download instructions");
+            assert!(err.to_string().contains(name), "{err}");
+            assert_eq!(read(root.join(ARCHIVE))?, b"previous");
+            assert_eq!(read(root.join(MANIFEST))?, b"previous");
+        }
+        write(&path, valid)?;
+    }
+    build_fixture(root)?;
     Ok(())
 }
 
