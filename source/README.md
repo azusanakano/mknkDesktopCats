@@ -267,6 +267,15 @@ cargo test --locked --release --lib --features native -- signed_release_on_exit 
 
 テストが成功したら、リポジトリ直下の `update.txt` と `mknkDesktopCats.exe` を同じコミットで公開先の `main` に反映します。署名はZIPの外で発行するため、更新情報はZIPには含めません。GitHub側のキャッシュにより別々の版が見えた場合、その回は更新を見送ります。
 
+## GitHub Releases での配布
+
+`main` への反映だけでは、初めて使う人向けのZIPは公開されません。
+
+1. `package` の実行前に、ルートの `README.md` と `はじめに.txt` のダウンロード先を、今回のタグとZIP名に合わせます。URLは `https://github.com/azusanakano/mknkDesktopCats/releases/download/v{版番号}/mknkDesktopCats_v{版番号}_Windows_x64_RustTools.zip` です。
+2. 上記の検証と署名を終え、配布内容と `SHA256SUMS.txt` を反映したコミットを指定して、`v` と `source/VERSION` の版番号をつなげたタグでリリースの下書きを作ります。
+3. `package` で作成したZIPと、ルートの `mknkDesktopCats.exe` を添付します。リリース本文の先頭にZIPの直接リンクを置き、両ファイルのSHA-256を記載します。GitHubが自動生成する「Source code (zip)」は配布用ZIPとは別のファイルです。
+4. 添付した2ファイルのサイズとSHA-256を照合し、最新版として公開します。公開後はログインせずにREADMEのリンクからZIPをダウンロードし、配布ファイルと同じ内容であることを確認します。
+
 ## 互換性
 
 EXE名、排他制御名、ウィンドウ識別名、設定保存先 `%APPDATA%\mknkDesktopCats\settings.ini`、自動起動値名 `mknkDesktopCats` を保持しています。ブランドはネコシステム社を継続します。同梱の小太郎・チャコさんサブパッケージは既存版のままです。

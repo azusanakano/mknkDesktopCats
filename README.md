@@ -1,5 +1,9 @@
 # ゆりちゃん ＆ オニャンコポン v2.3.9
 
+**[Windows版をダウンロード（ZIP・約46 MB）](https://github.com/azusanakano/mknkDesktopCats/releases/download/v2.3.9/mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip)**
+
+Windows 10 / 11（64ビット）用です。アプリ、猫の見本、AIに渡す文が全部入っています。インストールは不要です。
+
 ネコシステム社 / mknkDesktopCats
 
 [<img src="source/art_source/icon/mknkDesktopCats.png" width="128" height="128" alt="ゆりちゃんとオニャンコポンのWindows用アイコン">](source/art_source/icon/mknkDesktopCats.ico)
@@ -8,11 +12,12 @@
 
 まずは1匹目の「ゆりちゃん」を、写真の猫に替えてみましょう。**猫の写真と見本の2枚をAIに送り、できあがった画像を1枚だけアプリで開きます。** 歩く、眠る、走るなど、すべての動きがこの1枚に入ります。
 
-1. **アプリを開く**
+1. **アプリをダウンロードして開く**
 
-   ダウンロードしたZIPファイルを右クリックして「すべて展開」→「展開」を押します。中に `mknkDesktopCats_v` で始まるフォルダーがあれば、それも開きます。
-
-   猫が2匹並んだアイコンの `mknkDesktopCats.exe` をダブルクリックします。画面に猫が2匹出たら、もう遊べます。
+   - このページの上にある「Windows版をダウンロード」をクリックします。
+   - キーボードの **Windowsキーを押しながら E** を押し、左側の「ダウンロード」を開きます。
+   - `mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip` を右クリックし、「すべて展開」→「展開」を押します。
+   - 開いたフォルダーの中に `mknkDesktopCats_v` で始まるフォルダーがあれば、それも開きます。猫が2匹並んだアイコンの `mknkDesktopCats.exe` をダブルクリックすると、画面に猫が2匹出てきます。
 
 2. **写真と見本を用意する**
 
@@ -132,7 +137,7 @@ EXE名は設定と自動起動の互換性のため `mknkDesktopCats.exe` のま
 配布ZIPでは `mknkDesktopCats_v2.3.9_Windows_x64_RustTools` の中の `mknkDesktopCats.exe` が v2.3.9 です。開発用の作業フォルダーでは `source/dist/mknkDesktopCats.exe` が最新のビルドです。
 
 1. 旧版を起動中なら、通知領域のアイコンを右クリックして「終了」。
-2. ZIPをすべて展開します。
+2. このページの上にある「Windows版をダウンロード」からZIPを入手し、すべて展開します。
 3. `mknkDesktopCats.exe` をダブルクリックします。
 
 起動時に **「設定ファイル（settings.ini）を読み込めません」** と出たら、次の手順で確認してください。

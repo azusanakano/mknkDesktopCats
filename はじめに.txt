@@ -6,8 +6,18 @@
 猫の写真と見本の2枚をAIに送り、できあがった画像を1枚だけアプリで開きます。
 歩く、眠る、走るなど、すべての動きがこの1枚に入ります。
 
-1. アプリを開く
-   ダウンロードしたZIPファイルを右クリックして「すべて展開」→「展開」を押します。
+1. アプリをダウンロードして開く
+   すでにZIPを展開した人は、下の「アプリを開く」に進んでください。
+
+   【Windows版をダウンロード】
+   次のURLをコピーして、ブラウザーの上のアドレス欄に貼り付け、Enterキーを押します。
+   https://github.com/azusanakano/mknkDesktopCats/releases/download/v2.3.9/mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip
+
+   Windowsキーを押しながら E を押し、左側の「ダウンロード」を開きます。
+   「mknkDesktopCats_v2.3.9_Windows_x64_RustTools.zip」を右クリックして、
+   「すべて展開」→「展開」を押します。
+
+   【アプリを開く】
    中に「mknkDesktopCats_v」で始まるフォルダーがあれば、それも開きます。
    猫が2匹並んだアイコンの mknkDesktopCats.exe をダブルクリックすると、猫が2匹出てきます。
    最初からいる2匹で遊ぶなら、ここまでで準備完了です。
